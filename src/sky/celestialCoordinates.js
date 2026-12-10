@@ -36,13 +36,19 @@ export function julianCenturies(date) {
     return (toJulianDay(date) - J2000_JD) / DAYS_PER_CENTURY;
 }
 
-/** Wrap an angle into [0, 2π). */
+/** Wrap an angle into [0, 2π).
+ * @param {number} angle
+ * @returns {number}
+ */
 export function normalizeAngle(angle) {
     const wrapped = angle % (2 * Math.PI);
     return wrapped < 0 ? wrapped + 2 * Math.PI : wrapped;
 }
 
-/** Wrap degrees into [-180, 180). */
+/** Wrap degrees into [-180, 180).
+ * @param {number} degrees
+ * @returns {number}
+ */
 export function normalizeDegreesSigned(degrees) {
     let wrapped = degrees % 360;
     if (wrapped >= 180) wrapped -= 360;

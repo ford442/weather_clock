@@ -18,15 +18,22 @@
  *    pressure it would add on shared origins.
  */
 
+/**
+ * One stored entry: the payload, when it was written, and any extra fields
+ * the caller merged on (e.g. lat/lon).
+ * @typedef {{ data: any, timestamp: number } & Record<string, any>} CacheEntry
+ */
+
 export class TTLCache {
     /**
      * @param {Object} [options]
      * @param {string|null} [options.storagePrefix] - localStorage key prefix; omit/null to keep this cache memory-only.
      * @param {number} [options.maxStorageEntries] - Max localStorage entries under storagePrefix before eviction.
      * @param {number} [options.defaultTtlMs]
-     * @param {Map} [options.memory] - Backing Map. Provide one to expose it directly to callers that need it (tests, debugging).
+     * @param {Map<string, CacheEntry>} [options.memory] - Backing Map. Provide one to expose it directly to callers that need it (tests, debugging).
      */
     constructor({ storagePrefix = null, maxStorageEntries = 24, defaultTtlMs = 60 * 60 * 1000, memory } = {}) {
+        /** @type {Map<string, CacheEntry>} */
         this.memory = memory ?? new Map();
         this.storagePrefix = storagePrefix;
         this.maxStorageEntries = maxStorageEntries;
@@ -95,6 +102,7 @@ export class TTLCache {
         return entry;
     }
 
+    /** @param {string} key */
     delete(key) {
         this.memory.delete(key);
         if (this.storagePrefix && typeof localStorage !== 'undefined') {
@@ -123,6 +131,8 @@ export class TTLCache {
      * prefix, evicting the oldest ones first. `preserveKeys` are never
      * evicted (used to protect the entry currently being written before its
      * own count is reflected in storage).
+     * @param {number} maxRemaining
+     * @param {string[]} [preserveKeys]
      */
     #pruneStorage(maxRemaining, preserveKeys = []) {
         if (!this.storagePrefix) return;

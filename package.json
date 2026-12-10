@@ -18,7 +18,8 @@
         "test": "vitest",
         "test:e2e": "playwright test",
         "test:e2e:update": "playwright test --update-snapshots",
-        "typecheck": "tsc --noEmit"
+        "typecheck": "tsc --noEmit",
+        "typecheck:strict": "tsc --noEmit -p tsconfig.strict.json"
     },
     "keywords": [],
     "author": "",

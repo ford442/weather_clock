@@ -145,27 +145,62 @@ function buildLatLonUrl(base, lat, lon, params = {}) {
     return url;
 }
 
-/** Open-Meteo `/v1/forecast` (current + hourly + daily forecast). */
+/**
+ * Open-Meteo `/v1/forecast` (current + hourly + daily forecast).
+ *
+ * @param {number|string} lat
+ * @param {number|string} lon
+ * @param {Record<string, string|number|undefined|null>} [params]
+ * @returns {URL}
+ */
 export function forecastUrl(lat, lon, params) {
     return buildLatLonUrl(OPEN_METEO_FORECAST, lat, lon, params);
 }
 
-/** Open-Meteo Archive API (past observations). */
+/**
+ * Open-Meteo Archive API (past observations).
+ *
+ * @param {number|string} lat
+ * @param {number|string} lon
+ * @param {Record<string, string|number|undefined|null>} [params]
+ * @returns {URL}
+ */
 export function archiveUrl(lat, lon, params) {
     return buildLatLonUrl(OPEN_METEO_ARCHIVE, lat, lon, params);
 }
 
-/** Open-Meteo Climate API (30-year normals). */
+/**
+ * Open-Meteo Climate API (30-year normals).
+ *
+ * @param {number|string} lat
+ * @param {number|string} lon
+ * @param {Record<string, string|number|undefined|null>} [params]
+ * @returns {URL}
+ */
 export function climateUrl(lat, lon, params) {
     return buildLatLonUrl(OPEN_METEO_CLIMATE, lat, lon, params);
 }
 
-/** Open-Meteo Previous Runs API (archived model runs, used for accuracy scoring). */
+/**
+ * Open-Meteo Previous Runs API (archived model runs, used for accuracy scoring).
+ *
+ * @param {number|string} lat
+ * @param {number|string} lon
+ * @param {Record<string, string|number|undefined|null>} [params]
+ * @returns {URL}
+ */
 export function previousRunsUrl(lat, lon, params) {
     return buildLatLonUrl(OPEN_METEO_PREVIOUS_RUNS, lat, lon, params);
 }
 
-/** Open-Meteo Air Quality API. */
+/**
+ * Open-Meteo Air Quality API.
+ *
+ * @param {number|string} lat
+ * @param {number|string} lon
+ * @param {Record<string, string|number|undefined|null>} [params]
+ * @returns {URL}
+ */
 export function airQualityUrl(lat, lon, params) {
     return buildLatLonUrl(OPEN_METEO_AIR_QUALITY, lat, lon, params);
 }

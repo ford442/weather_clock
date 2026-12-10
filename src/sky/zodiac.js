@@ -86,7 +86,10 @@ export function getAyanamsaDeg(date) {
     return 23.85286 + (5029.0966 * t + 1.11113 * t * t) / 3600;
 }
 
-/** Wrap degrees into [0, 360). */
+/** Wrap degrees into [0, 360).
+ * @param {number} degrees
+ * @returns {number}
+ */
 function normalizeDeg(degrees) {
     const wrapped = degrees % 360;
     return wrapped < 0 ? wrapped + 360 : wrapped;

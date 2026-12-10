@@ -530,14 +530,22 @@ export class WeatherService {
         return result;
     }
 
+    /**
+     * The observation one year before `now`, or null without a location or on failure.
+     * @param {Date} now
+     * @returns {Promise<{temp: number, weatherCode: number, description: string, date: string}|null>}
+     */
     async fetchHistoricalYearAgo(now) {
+        const { latitude, longitude } = this;
+        if (latitude === null || longitude === null) return null;
+
         const lastYear = new Date(now.getTime());
         lastYear.setFullYear(now.getFullYear() - 1);
         const dateStr = lastYear.toISOString().split('T')[0];
 
         try {
             const data = await this.#fetchJSON(
-                archiveUrl(this.latitude, this.longitude, {
+                archiveUrl(latitude, longitude, {
                     start_date: dateStr,
                     end_date: dateStr,
                     hourly: 'temperature_2m,weather_code,cloud_cover,wind_speed_10m',
@@ -802,15 +810,19 @@ export class WeatherService {
     async getPredictionAccuracy() {
         const MIN_SAMPLE_SIZE = 12; // Hours of valid comparison pairs required
 
+        // No location yet: there is nothing to score, and the URL would say "latitude=null".
+        const { latitude, longitude } = this;
+        if (latitude === null || longitude === null) return null;
+
         const now = new Date();
-        const cacheKey = this.getCacheKey(this.latitude, this.longitude, accuracyCacheSuffix('accuracy', now));
+        const cacheKey = this.getCacheKey(latitude, longitude, accuracyCacheSuffix('accuracy', now));
 
         try {
             const cached = this.getFromCache(cacheKey, false, ACCURACY_CACHE_TTL_MS);
             if (cached) return cached.data;
 
             const data = await this.#fetchJSON(
-                previousRunsUrl(this.latitude, this.longitude, {
+                previousRunsUrl(latitude, longitude, {
                     hourly: 'temperature_2m,temperature_2m_previous_day1,temperature_2m_previous_day3',
                     past_days: 2,
                     forecast_days: 0,
