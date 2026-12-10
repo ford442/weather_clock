@@ -8,7 +8,8 @@ export EM_CACHE="${EM_CACHE:-$ROOT_DIR/.cache/emscripten}"
 
 mkdir -p "$OUT_DIR"
 
-# Flags (keep the warning set in sync with native/compile_flags.txt):
+# Flags (the -std/-W/-f set must match native/compile_flags.txt;
+# CI enforces it with `npm run check:native-flags`):
 # - -msimd128 is an autovectorization *option*: it lets LLVM emit wasm SIMD if it
 #   can. weather_native.cpp is scalar C++ (no <wasm_simd128.h>); it is not a SIMD
 #   implementation. See docs/WASM_EXPERIMENT.md.
