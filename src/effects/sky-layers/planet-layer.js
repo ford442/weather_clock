@@ -1,0 +1,218 @@
+import * as THREE from 'three';
+import { createStarFieldMaterial } from '../../webgpu/materials/StarFieldMaterial.js';
+import { equatorialToVector, julianCenturies, precessFromJ2000 } from '../../sky/celestialCoordinates.js';
+import { NAKED_EYE_PLANETS, getPlanetPositions } from '../../sky/planets.js';
+import { createTextSprite } from '../text-sprite.js';
+import { SKY_FRAME, SkyLayer } from './sky-layer.js';
+import {
+    createSizedSprites,
+    disposeBatch,
+    disposeLabels,
+    magnitudeToBrightness,
+    magnitudeToPointSize,
+    replaceDrawable,
+    setStarUniforms
+} from './star-batch.js';
+
+export const PLANET_LAYER_CONFIG = Object.freeze({
+    /** Planets barely move in a minute of simulated time. */
+    recomputeMs: 60000
+});
+
+/** @type {Record<string, [number, number, number]>} */
+const PLANET_COLORS = {
+    mercury: [0.92, 0.9, 0.82],
+    venus: [1.0, 0.98, 0.9],
+    mars: [1.0, 0.58, 0.4],
+    jupiter: [1.0, 0.93, 0.78],
+    saturn: [1.0, 0.9, 0.66],
+    uranus: [0.62, 0.9, 1.0],
+    neptune: [0.55, 0.7, 1.0]
+};
+
+/**
+ * The planets as steady points (plus optional names). Equatorial: each is
+ * solved to RA/Dec of date and placed on the sky sphere, so the host's single
+ * rotation carries them like stars.
+ */
+export class PlanetLayer extends SkyLayer {
+    /** @param {import('./sky-layer.js').SkyLayerContext} context */
+    constructor(context) {
+        super(context);
+        this.id = 'planets';
+        this.frame = SKY_FRAME.EQUATORIAL;
+        this.showLabels = false;
+        this._computedAt = Number.NEGATIVE_INFINITY;
+        /** @type {import('../../sky/planets.js').PlanetPosition[]} */
+        this.positions = [];
+        this.ids = NAKED_EYE_PLANETS.slice();
+        /** @type {THREE.Sprite[]} */
+        this.labels = [];
+        this._labelsBuilt = false;
+        /** @type {Date} */
+        this._date = new Date();
+        this._buildPoints();
+    }
+
+    _buildPoints() {
+        const count = this.ids.length;
+        const radius = this.context.radius;
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+        geometry.setAttribute('size', new THREE.BufferAttribute(new Float32Array(count), 1));
+        geometry.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+
+        /** CPU-side planet data; the drawable reads from it on either backend. */
+        this.geometry = geometry;
+        const modules = this.context.nodeModules();
+        if (modules) {
+            // Rebuilt after WebGPU init (a new planet set): go straight to sprites
+            // so a WebGL material never reaches the WebGPU renderer.
+            const { drawable, material } = createSizedSprites(geometry, modules, radius);
+            /** @type {THREE.Material} */
+            this.material = /** @type {any} */ (material);
+            /** @type {THREE.Points|THREE.Sprite} */
+            this.points = drawable;
+            this.context.parent.add(drawable);
+            return;
+        }
+        const material = createStarFieldMaterial();
+        material.uniforms.uHorizonRadius.value = radius;
+        this.material = material;
+        this.points = new THREE.Points(geometry, material);
+        this.points.renderOrder = -1;
+        this.points.frustumCulled = false;
+        this.context.parent.add(this.points);
+    }
+
+    /**
+     * Which planets to place.
+     * @param {string[]} ids
+     */
+    setPlanetSet(ids) {
+        if (!Array.isArray(ids) || ids.length === 0) return;
+        this.ids = ids.slice();
+        this.disposeLabels();
+        disposeBatch(this.context.parent, /** @type {any} */ (this.points), this.geometry);
+        this._buildPoints();
+        this._refresh(this._date, true);
+        // Labels were torn down with the old set; rebuild them if they were on.
+        if (this.showLabels && this.tier?.labels) this._ensureLabels();
+    }
+
+    /** @param {boolean} visible */
+    setLabelsVisible(visible) {
+        this.showLabels = !!visible;
+        if (this.showLabels && this.tier?.labels) this._ensureLabels();
+    }
+
+    /** @param {import('./sky-layer.js').SkyObserverState} observer */
+    setObserver(observer) {
+        this._date = observer.date;
+        this._refresh(observer.date);
+    }
+
+    /**
+     * Solve now, regardless of the throttle.
+     * @param {Date} date
+     */
+    forceRefresh(date) {
+        this._date = date;
+        this._refresh(date, true);
+    }
+
+    /**
+     * @param {Date|number} date
+     * @param {boolean} [force]
+     */
+    _refresh(date, force = false) {
+        const when = date instanceof Date ? date.getTime() : Number(date);
+        if (!force && Math.abs(when - this._computedAt) < PLANET_LAYER_CONFIG.recomputeMs) return;
+        this._computedAt = when;
+
+        const radius = this.context.radius;
+        this.positions = getPlanetPositions(when, this.ids);
+        const centuries = julianCenturies(when);
+        const positions = this.geometry.getAttribute('position');
+        const sizes = this.geometry.getAttribute('size');
+        const colors = this.geometry.getAttribute('aColor');
+
+        for (let i = 0; i < this.ids.length; i++) {
+            const planet = this.positions[i];
+            if (!planet) continue;
+            const { ra, dec } = precessFromJ2000(planet.ra, planet.dec, centuries);
+            const vector = equatorialToVector(ra, dec, radius);
+            positions.setXYZ(i, vector.x, vector.y, vector.z);
+            // Planets shine steadily rather than twinkling, so they are drawn a
+            // touch larger than a star of the same magnitude to stay findable.
+            sizes.setX(i, magnitudeToPointSize(planet.magnitude) + 1.5);
+            const [r, g, b] = PLANET_COLORS[planet.id] || [1, 1, 1];
+            const brightness = magnitudeToBrightness(planet.magnitude);
+            colors.setXYZ(i, r * brightness, g * brightness, b * brightness);
+
+            const label = this.labels.find((sprite) => sprite.userData.planetId === planet.id);
+            if (label) label.position.set(vector.x, vector.y + radius * 0.045, vector.z);
+        }
+        positions.needsUpdate = true;
+        sizes.needsUpdate = true;
+        colors.needsUpdate = true;
+        this.geometry.computeBoundingSphere();
+    }
+
+    _ensureLabels() {
+        if (this._labelsBuilt || typeof document === 'undefined') return;
+        this._labelsBuilt = true;
+        const labelScale = this.context.radius * 0.075;
+        for (const id of this.ids) {
+            const [r, g, b] = PLANET_COLORS[id] || [1, 1, 1];
+            const css = `rgb(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)})`;
+            const sprite = createTextSprite(id.charAt(0).toUpperCase() + id.slice(1), css);
+            sprite.scale.set(labelScale * 2, labelScale * 0.5, 1);
+            sprite.userData.planetId = id;
+            this.labels.push(sprite);
+            this.context.parent.add(sprite);
+        }
+    }
+
+    /** @param {import('./sky-layer.js').SkyObserverState} _observer @param {import('./sky-layer.js').SkyFade} fade */
+    update(_observer, fade) {
+        setStarUniforms(this.material, Date.now() * 0.001, this.visible ? fade.bright : 0, this.context.radius);
+        this.points.visible = this.visible;
+
+        if (!this._labelsBuilt) return;
+        const opacity = this.showLabels && this.tier?.labels && this.visible ? Math.min(1, fade.bright * 1.2) : 0;
+        for (const sprite of this.labels) {
+            sprite.visible = opacity > 0.02;
+            sprite.material.opacity = opacity;
+        }
+    }
+
+    /** @param {import('../../webgpu/materials/StarFieldMaterial.js').StarFieldNodeModules} modules */
+    initWebGPU(modules) {
+        const next = createSizedSprites(this.geometry, modules, this.context.radius);
+        replaceDrawable(this.context.parent, this.points, next.drawable);
+        this.material.dispose();
+        this.points = next.drawable;
+        this.material = /** @type {any} */ (next.material);
+    }
+
+    /** @returns {import('../../sky/planets.js').PlanetPosition[]} */
+    getPositions() {
+        return this.positions.map((planet) => ({ ...planet }));
+    }
+
+    getState() {
+        return { id: this.id, frame: this.frame, visible: this.visible, planets: this.ids.slice() };
+    }
+
+    disposeLabels() {
+        disposeLabels(this.context.parent, this.labels);
+        this.labels = [];
+        this._labelsBuilt = false;
+    }
+
+    dispose() {
+        this.disposeLabels();
+        disposeBatch(this.context.parent, /** @type {any} */ (this.points), this.geometry);
+    }
+}

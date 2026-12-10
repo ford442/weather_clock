@@ -1,5 +1,6 @@
 -std=c++17
 -Wall
 -Wextra
+-Werror
 -fno-exceptions
 -fno-rtti

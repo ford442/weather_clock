@@ -26,6 +26,7 @@ import {
 } from '../effects/star-field.js';
 import { describeSkyBodies, equatorialToHorizontalDeg, positionToHorizontalDeg } from '../sky/skyBodies.js';
 import { AstronomyService } from '../astronomy.js';
+import { SKY_FRAME, SkyLayer } from '../effects/sky-layers/sky-layer.js';
 
 const NYC = { lat: 40.7128, lon: -74.006 };
 const RAD_TO_DEG = 180 / Math.PI;
@@ -473,6 +474,47 @@ describe('StarField scene layer', () => {
         expect(scene.children).toContain(field.skyGroup);
         field.dispose();
         expect(scene.children).not.toContain(field.skyGroup);
+    });
+});
+
+describe('night sky layer host', () => {
+    it('registers every layer with a declared frame and mounts it accordingly', () => {
+        const scene = new THREE.Scene();
+        const field = new StarField(scene);
+        const states = field.getLayerStates();
+        expect(states.map((layer) => layer.id)).toEqual([
+            'constellations',
+            'planets',
+            'zodiac',
+            'milkyWay',
+            'aurora',
+            'satellites'
+        ]);
+        for (const { id, frame } of states) {
+            expect(frame).toBe(id === 'aurora' ? SKY_FRAME.HORIZONTAL : SKY_FRAME.EQUATORIAL);
+        }
+        expect(field.constellationLines.parent).toBe(field.skyGroup);
+        expect(field.planetPoints.parent).toBe(field.skyGroup);
+        expect(field.zodiac.group.parent).toBe(field.skyGroup);
+
+        // The aurora hangs off the scene (alt/az), never the turning sky group.
+        field.setObserver({ latitude: 64.1, longitude: -21.9, cloudCover: 0 });
+        field.setAuroraKpOverride(9);
+        field.update(new THREE.Vector3(0, -15, 0));
+        expect(field.aurora?.mesh.parent).toBe(scene);
+        field.dispose();
+    });
+
+    it('refuses a layer whose frame disagrees with its registration', () => {
+        const field = new StarField(new THREE.Scene());
+        expect(() =>
+            field._register(SKY_FRAME.HORIZONTAL, (context) => {
+                const layer = new SkyLayer(context);
+                layer.frame = SKY_FRAME.EQUATORIAL;
+                return layer;
+            })
+        ).toThrow(/frame/);
+        field.dispose();
     });
 });
 
