@@ -618,7 +618,8 @@ export class WeatherService {
 
         try {
             const url = airQualityUrl(this.latitude, this.longitude, {
-                current: 'pm10,pm2_5,ozone,us_aqi,european_aqi,birch_pollen,grass_pollen,ragweed_pollen',
+                current:
+                    'pm10,pm2_5,ozone,us_aqi,european_aqi,birch_pollen,grass_pollen,ragweed_pollen,aerosol_optical_depth,dust',
                 timezone: 'auto'
             });
             const data = await this.#fetchJSON(url);
@@ -630,6 +631,8 @@ export class WeatherService {
                 ozone: cur.ozone ?? null,
                 usAqi: cur.us_aqi ?? null,
                 europeanAqi: cur.european_aqi ?? null,
+                aerosolOpticalDepth: cur.aerosol_optical_depth ?? null,
+                dust: cur.dust ?? null,
                 pollen: {
                     birch: cur.birch_pollen ?? null,
                     grass: cur.grass_pollen ?? null,

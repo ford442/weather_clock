@@ -392,6 +392,8 @@ export function updatePanelTheme(dayFactor, weatherSeverity, tempTrend = 0) {
  * @property {number|null} [pm2_5]
  * @property {number|null} [pm10]
  * @property {number|null} [ozone]
+ * @property {number|null} [aerosolOpticalDepth]
+ * @property {number|null} [dust]
  * @property {{birch?: number|null, grass?: number|null, ragweed?: number|null}|null} [pollen]
  */
 

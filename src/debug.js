@@ -226,6 +226,10 @@ export function setupDebugAPI(state, services, scene3d) {
         getZodiacState: () => weatherEffects.starField?.zodiac?.getState?.() ?? null,
         /** Aurora predicate inputs (latitude, Kp, cloud), its result, and the drawn opacity. */
         getAuroraState: () => weatherEffects.starField?.getAuroraState?.() ?? null,
+        /** Tier, LUT backend/run counts, AOD, dust fraction, source (sun/moon), zenith transmittance. */
+        getAtmosphereState: () => sky?.userData?.atmosphereController?.getState?.() ?? null,
+        /** Force the sky's atmosphere tier ('low' analytic, 'medium' LUT, 'high' LUT + aerial) until the next quality change. */
+        setAtmosphereTier: (/** @type {QualityTier} */ tier) => sky?.userData?.atmosphereController?.setQuality?.(tier),
         setLightPollution: (amount) => weatherEffects.setSkyLayers?.({ lightPollution: amount }),
         /** Turn the satellite layer on/off without persisting; resolves once its chunk has loaded. */
         setSatellites: (visible = true) => weatherEffects.setSkyLayers?.({ satellites: visible }),

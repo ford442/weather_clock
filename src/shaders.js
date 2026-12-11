@@ -348,3 +348,302 @@ ${LOG_DEPTH_FRAGMENT}
     gl_FragColor = vec4(color, alpha);
 }
 `;
+
+// ---------------------------------------------------------------------------
+// Physically based atmosphere (Hillaire 2020). Lengths in km, coefficients in
+// km⁻¹, exactly as `sky/atmosphere-params.js` produces them. The TSL twins
+// live in `webgpu/materials/AtmosphereLUT.js`.
+// ---------------------------------------------------------------------------
+
+/** Uniforms and helpers shared by every atmosphere pass and the sky material. */
+export const ATMOSPHERE_COMMON_GLSL = /* glsl */ `
+uniform float uBottomRadius;
+uniform float uTopRadius;
+uniform vec3 uRayleighScattering;
+uniform float uRayleighScaleHeight;
+uniform vec3 uMieScattering;
+uniform vec3 uMieAbsorption;
+uniform float uMieScaleHeight;
+uniform float uMieG;
+uniform vec3 uOzoneAbsorption;
+uniform float uOzoneCenter;
+uniform float uOzoneHalfWidth;
+uniform vec3 uGroundAlbedo;
+
+const float ATMO_PI = 3.141592653589793;
+
+struct AtmoMedium { vec3 scatteringR; vec3 scatteringM; vec3 extinction; };
+
+AtmoMedium atmoMedium(float h) {
+    h = max(h, 0.0);
+    float rayleigh = exp(-h / uRayleighScaleHeight);
+    float mie = exp(-h / uMieScaleHeight);
+    float ozone = max(0.0, 1.0 - abs(h - uOzoneCenter) / uOzoneHalfWidth);
+    AtmoMedium m;
+    m.scatteringR = uRayleighScattering * rayleigh;
+    m.scatteringM = uMieScattering * mie;
+    m.extinction = m.scatteringR + m.scatteringM + uMieAbsorption * mie + uOzoneAbsorption * ozone;
+    return m;
+}
+
+// Distance along (r, mu) to the sphere of the given radius; -1 if missed.
+float atmoRaySphere(float r, float mu, float radius) {
+    float disc = r * r * (mu * mu - 1.0) + radius * radius;
+    if (disc < 0.0) return -1.0;
+    float s = sqrt(disc);
+    float t0 = -r * mu - s;
+    float t1 = -r * mu + s;
+    if (t0 > 0.0) return t0;
+    return t1 > 0.0 ? t1 : -1.0;
+}
+
+// Length to the ground (hitGround = 1) or to the top of the atmosphere.
+float atmoRayLength(float r, float mu, out float hitGround) {
+    float ground = mu < 0.0 ? atmoRaySphere(r, mu, uBottomRadius) : -1.0;
+    hitGround = ground > 0.0 ? 1.0 : 0.0;
+    return ground > 0.0 ? ground : max(0.0, atmoRaySphere(r, mu, uTopRadius));
+}
+
+vec2 atmoTransmittanceUv(float r, float mu) {
+    float H = sqrt(uTopRadius * uTopRadius - uBottomRadius * uBottomRadius);
+    float rho = sqrt(max(0.0, r * r - uBottomRadius * uBottomRadius));
+    float disc = r * r * (mu * mu - 1.0) + uTopRadius * uTopRadius;
+    float d = max(0.0, -r * mu + sqrt(max(0.0, disc)));
+    float dMin = uTopRadius - r;
+    float dMax = rho + H;
+    return vec2((d - dMin) / max(1e-4, dMax - dMin), rho / H);
+}
+
+// Unit square -> texel centres, so the edges of the LUT are sampled exactly.
+vec2 atmoSubUv(vec2 uv, vec2 size) { return uv * (size - 1.0) / size + 0.5 / size; }
+vec2 atmoUnitFromSubUv(vec2 uv, vec2 size) { return (uv - 0.5 / size) * size / (size - 1.0); }
+`;
+
+/** Transmittance lookup, for every pass after the first. */
+export const ATMOSPHERE_TRANSMITTANCE_SAMPLE_GLSL = /* glsl */ `
+uniform sampler2D uTransmittanceLut;
+uniform vec2 uTransmittanceSize;
+vec3 atmoTransmittance(float r, float mu) {
+    vec2 uv = atmoTransmittanceUv(min(r, uTopRadius), mu);
+    return texture2D(uTransmittanceLut, atmoSubUv(clamp(uv, 0.0, 1.0), uTransmittanceSize)).rgb;
+}
+`;
+
+export const ATMOSPHERE_PASS_VERTEX = /* glsl */ `
+varying vec2 vUv;
+void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+export const ATMOSPHERE_TRANSMITTANCE_FRAGMENT = /* glsl */ `
+${ATMOSPHERE_COMMON_GLSL}
+uniform vec2 uSize;
+varying vec2 vUv;
+void main() {
+    vec2 unit = clamp(atmoUnitFromSubUv(vUv, uSize), 0.0, 1.0);
+    float H = sqrt(uTopRadius * uTopRadius - uBottomRadius * uBottomRadius);
+    float rho = H * unit.y;
+    float r = sqrt(rho * rho + uBottomRadius * uBottomRadius);
+    float dMin = uTopRadius - r;
+    float dMax = rho + H;
+    float d = dMin + unit.x * (dMax - dMin);
+    float mu = d <= 0.0 ? 1.0 : clamp((H * H - rho * rho - d * d) / (2.0 * r * d), -1.0, 1.0);
+    vec3 depth = vec3(0.0);
+    float previous = 0.0;
+    const int STEPS = 40;
+    for (int i = 1; i <= STEPS; i++) {
+        float t = d * pow(float(i) / float(STEPS), 2.0);
+        float mid = 0.5 * (previous + t);
+        float h = sqrt(r * r + mid * mid + 2.0 * r * mu * mid) - uBottomRadius;
+        depth += atmoMedium(h).extinction * (t - previous);
+        previous = t;
+    }
+    gl_FragColor = vec4(exp(-depth), 1.0);
+}
+`;
+
+export const ATMOSPHERE_MULTISCATTER_FRAGMENT = /* glsl */ `
+${ATMOSPHERE_COMMON_GLSL}
+${ATMOSPHERE_TRANSMITTANCE_SAMPLE_GLSL}
+uniform vec2 uSize;
+varying vec2 vUv;
+void main() {
+    vec2 unit = clamp(atmoUnitFromSubUv(vUv, uSize), 0.0, 1.0);
+    float sunMu = unit.x * 2.0 - 1.0;
+    float r = uBottomRadius + max(0.01, unit.y * (uTopRadius - uBottomRadius));
+    vec3 sunDir = vec3(sqrt(max(0.0, 1.0 - sunMu * sunMu)), sunMu, 0.0);
+    vec3 origin = vec3(0.0, r, 0.0);
+    vec3 lum = vec3(0.0);
+    vec3 fms = vec3(0.0);
+    const int DIRS = 64;
+    const int STEPS = 20;
+    const float GOLDEN = 2.399963229728653;
+    for (int k = 0; k < DIRS; k++) {
+        float z = 1.0 - (2.0 * float(k) + 1.0) / float(DIRS);
+        float ring = sqrt(max(0.0, 1.0 - z * z));
+        float phi = GOLDEN * float(k);
+        vec3 dir = vec3(ring * cos(phi), z, ring * sin(phi));
+        float hitGround;
+        float len = atmoRayLength(r, dir.y, hitGround);
+        float dt = len / float(STEPS);
+        vec3 throughput = vec3(1.0);
+        for (int i = 0; i < STEPS; i++) {
+            vec3 p = origin + dir * ((float(i) + 0.5) * dt);
+            float pr = length(p);
+            vec3 up = p / pr;
+            AtmoMedium m = atmoMedium(pr - uBottomRadius);
+            vec3 scattering = m.scatteringR + m.scatteringM;
+            vec3 stepT = exp(-m.extinction * dt);
+            vec3 sunT = atmoTransmittance(pr, dot(up, sunDir));
+            vec3 safeExt = max(m.extinction, vec3(1e-6));
+            vec3 integral = (vec3(1.0) - stepT) / safeExt;
+            lum += throughput * sunT * scattering * integral / (4.0 * ATMO_PI);
+            fms += throughput * scattering * integral;
+            throughput *= stepT;
+        }
+        if (hitGround > 0.5) {
+            vec3 p = origin + dir * len;
+            vec3 up = normalize(p);
+            float nDotL = max(0.0, dot(up, sunDir));
+            lum += throughput * atmoTransmittance(uBottomRadius, nDotL) * nDotL * uGroundAlbedo / ATMO_PI;
+        }
+    }
+    lum /= float(DIRS);
+    fms /= float(DIRS);
+    gl_FragColor = vec4(lum / max(vec3(1e-4), vec3(1.0) - fms), 1.0);
+}
+`;
+
+/** Shared by the sky-view pass and the sky material: horizon-dense zenith mapping. */
+export const ATMOSPHERE_SKYVIEW_MAPPING_GLSL = /* glsl */ `
+float atmoHorizonAngle(float r) {
+    return ATMO_PI - asin(clamp(uBottomRadius / r, 0.0, 1.0));
+}
+// viewZenith (radians) -> v
+float atmoSkyViewV(float viewZenith, float horizonAngle) {
+    if (viewZenith < horizonAngle) {
+        return 0.5 * (1.0 - sqrt(max(0.0, 1.0 - viewZenith / horizonAngle)));
+    }
+    return 0.5 + 0.5 * sqrt(max(0.0, (viewZenith - horizonAngle) / (ATMO_PI - horizonAngle)));
+}
+float atmoSkyViewZenith(float v, float horizonAngle) {
+    if (v < 0.5) {
+        float c = 1.0 - 2.0 * v;
+        return horizonAngle * (1.0 - c * c);
+    }
+    float c = 2.0 * v - 1.0;
+    return horizonAngle + (ATMO_PI - horizonAngle) * c * c;
+}
+`;
+
+export const ATMOSPHERE_SKYVIEW_FRAGMENT = /* glsl */ `
+${ATMOSPHERE_COMMON_GLSL}
+${ATMOSPHERE_TRANSMITTANCE_SAMPLE_GLSL}
+${ATMOSPHERE_SKYVIEW_MAPPING_GLSL}
+uniform sampler2D uMultiScatterLut;
+uniform vec2 uMultiScatterSize;
+uniform vec2 uSize;
+uniform float uObserverAltitude;
+uniform float uSunMu;
+uniform vec3 uSourceIlluminance;
+varying vec2 vUv;
+
+vec3 atmoMultiScatter(float r, float sunMu) {
+    vec2 uv = vec2(sunMu * 0.5 + 0.5, (r - uBottomRadius) / (uTopRadius - uBottomRadius));
+    return texture2D(uMultiScatterLut, atmoSubUv(clamp(uv, 0.0, 1.0), uMultiScatterSize)).rgb;
+}
+
+float atmoHg(float c, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / (4.0 * ATMO_PI * pow(max(1e-4, 1.0 + g2 - 2.0 * g * c), 1.5));
+}
+
+void main() {
+    vec2 unit = clamp(atmoUnitFromSubUv(vUv, uSize), 0.0, 1.0);
+    float r = uBottomRadius + uObserverAltitude;
+    float azimuth = unit.x * ATMO_PI;
+    float zenith = atmoSkyViewZenith(unit.y, atmoHorizonAngle(r));
+    vec3 dir = vec3(sin(zenith) * cos(azimuth), cos(zenith), sin(zenith) * sin(azimuth));
+    vec3 sunDir = vec3(sqrt(max(0.0, 1.0 - uSunMu * uSunMu)), uSunMu, 0.0);
+    float cosTheta = dot(dir, sunDir);
+    float phaseR = 3.0 / (16.0 * ATMO_PI) * (1.0 + cosTheta * cosTheta);
+    float phaseM = atmoHg(cosTheta, uMieG);
+
+    float hitGround;
+    float len = atmoRayLength(r, dir.y, hitGround);
+    len = min(len, 400.0);
+    const int STEPS = 30;
+    vec3 origin = vec3(0.0, r, 0.0);
+    vec3 throughput = vec3(1.0);
+    vec3 radiance = vec3(0.0);
+    float previous = 0.0;
+    for (int i = 1; i <= STEPS; i++) {
+        float t = len * pow(float(i) / float(STEPS), 2.0);
+        float dt = t - previous;
+        vec3 p = origin + dir * (0.5 * (previous + t));
+        previous = t;
+        float pr = length(p);
+        vec3 up = p / pr;
+        float sunMuHere = dot(up, sunDir);
+        AtmoMedium m = atmoMedium(pr - uBottomRadius);
+        vec3 sunT = atmoTransmittance(pr, sunMuHere);
+        vec3 inscatter = sunT * (m.scatteringR * phaseR + m.scatteringM * phaseM)
+            + atmoMultiScatter(pr, sunMuHere) * (m.scatteringR + m.scatteringM);
+        vec3 stepT = exp(-m.extinction * dt);
+        radiance += throughput * inscatter * (vec3(1.0) - stepT) / max(m.extinction, vec3(1e-6));
+        throughput *= stepT;
+    }
+    gl_FragColor = vec4(radiance * uSourceIlluminance, 1.0);
+}
+`;
+
+export const ATMOSPHERE_SKY_VERTEX = /* glsl */ `
+varying vec3 vWorldPosition;
+${LOG_DEPTH_VERTEX_PARS}
+void main() {
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vWorldPosition = worldPosition.xyz;
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+${LOG_DEPTH_VERTEX}
+}
+`;
+
+export const ATMOSPHERE_SKY_FRAGMENT = /* glsl */ `
+${ATMOSPHERE_COMMON_GLSL}
+${ATMOSPHERE_TRANSMITTANCE_SAMPLE_GLSL}
+${ATMOSPHERE_SKYVIEW_MAPPING_GLSL}
+uniform sampler2D uSkyViewLut;
+uniform vec3 sunPosition;
+uniform vec3 uSourceIlluminance;
+uniform float uObserverAltitude;
+uniform float uExposure;
+uniform float uSunDiscCos;
+uniform float uSunDiscIntensity;
+uniform float uHorizonLift;
+uniform float maxRadiance;
+varying vec3 vWorldPosition;
+${LOG_DEPTH_FRAGMENT_PARS}
+void main() {
+${LOG_DEPTH_FRAGMENT}
+    vec3 dir = normalize(vWorldPosition - cameraPosition);
+    vec3 sunDir = normalize(sunPosition);
+    float r = uBottomRadius + uObserverAltitude;
+    // Below the horizon the dome shows the horizon's own colour (as the
+    // analytic sky does): the scene's ground is drawn on top, not modelled here.
+    float zenith = acos(clamp(dir.y, uHorizonLift, 1.0));
+    vec2 dirXZ = dir.xz;
+    vec2 sunXZ = sunDir.xz;
+    float cosAz = (length(dirXZ) > 1e-5 && length(sunXZ) > 1e-5)
+        ? dot(normalize(dirXZ), normalize(sunXZ)) : 1.0;
+    vec2 uv = vec2(acos(clamp(cosAz, -1.0, 1.0)) / ATMO_PI, atmoSkyViewV(zenith, atmoHorizonAngle(r)));
+    vec3 radiance = texture2D(uSkyViewLut, uv).rgb;
+    // Solar (or lunar) disc, dimmed and reddened by the same transmittance.
+    float disc = smoothstep(uSunDiscCos, uSunDiscCos + 0.00002, dot(dir, sunDir));
+    radiance += disc * uSunDiscIntensity * uSourceIlluminance * atmoTransmittance(r, dir.y);
+    gl_FragColor = vec4(min(radiance * uExposure, vec3(maxRadiance)), 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+}
+`;

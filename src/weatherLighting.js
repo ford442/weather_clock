@@ -2,16 +2,25 @@
 import * as THREE from 'three';
 import { getAqiHaze, getUvSunHarshness } from './air-quality.js';
 import { getHumidityHaze, getPressureAnomaly } from './moisture-pressure.js';
-import { getAltitudeRadFromPosition, getMoonlightModel, getSunlightModel } from './celestialLighting.js';
+import { ATMOSPHERE_CONTROLLER_CONFIG } from './atmosphere.js';
+import {
+    CELESTIAL_CONFIG,
+    getAltitudeRadFromPosition,
+    getMoonlightModel,
+    getSunlightModel
+} from './celestialLighting.js';
 
 let previousIntensity = { sun: 0.8, moon: 0.0, ambient: 0.4 };
 const transitionSpeed = 0.01; // Slower transition (approx 5s)
 
-const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
-const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (/** @type {number} */ value, /** @type {number} */ min, /** @type {number} */ max) =>
+    Math.max(min, Math.min(max, value));
+const lerp = (/** @type {number} */ a, /** @type {number} */ b, /** @type {number} */ t) => a + (b - a) * t;
 
 // Calculate weighted severity (0 = clear, 100 = severe weather)
-export const getSeverity = (code) => {
+export const getSeverity = (/** @type {number|undefined} */ weatherCode) => {
+    // Unknown codes compare false everywhere and land on "other conditions", as before.
+    const code = weatherCode ?? NaN;
     if (code === 0) return 0;
     if (code <= 3) return code * 10;
     if (code >= 95) return 100; // Thunderstorm
@@ -34,8 +43,27 @@ export const CELESTIAL_LIGHT_CONFIG = {
     /** Where atmospheric extinction takes a moon near the horizon. */
     moonHorizonColor: 0xd8a070,
     moonCoolStrength: 0.85,
-    moonHorizonStrength: 0.5
+    moonHorizonStrength: 0.5,
+    /**
+     * Exponents softening the LUT transmittance tint before it multiplies the
+     * light colour: the raw horizon tint is nearly pure red, which reads as a
+     * stage gel once tone-mapped. <1 keeps the hue, eases the saturation.
+     */
+    lutSunTintExponent: 0.75,
+    lutMoonTintExponent: 0.5,
+    /** Weights of the weather terms in the extra low-level haze fed to the LUT atmosphere. */
+    lutHazeOvercast: 0.6,
+    lutHazeSeverity: 0.5,
+    lutHazeHumidity: 0.3
 };
+
+/**
+ * @param {[number, number, number]} tint
+ * @param {number} exponent
+ */
+function tintColor(tint, exponent) {
+    return new THREE.Color(Math.pow(tint[0], exponent), Math.pow(tint[1], exponent), Math.pow(tint[2], exponent));
+}
 
 /**
  * Compute day/night factor from sun altitude (Y in scene units).
@@ -75,7 +103,7 @@ function getVisibilityHaze(visibility = 10000) {
  * This is intentionally opt-in: clock mode omits weatherSnap.atmosphere and
  * keeps the established live lighting formula.
  * @param {WeatherSnapshot} weatherSnap
- * @param {Object|null} [astroData]
+ * @param {{sunPosition?: {y: number}}|null} [astroData]
  * @param {{date?: Date|null, lat?: number}} [options]
  * @returns {AtmosphereUniforms}
  */
@@ -139,7 +167,13 @@ export function deriveDailyAtmosphere(weatherSnap, astroData = null, options = {
  * Core lighting application for a *single* weather snapshot (used by both
  * the classic triple blend and the new 10-day forecast vignettes).
  * weatherSnap may contain: cloudCover, weatherCode, windSpeed, visibility, severity.
+ * @param {THREE.Scene|null} scene
+ * @param {THREE.DirectionalLight|null} sunLight
+ * @param {THREE.DirectionalLight|null} moonLight
+ * @param {THREE.AmbientLight} ambientLight
+ * @param {any} sky The sky mesh; may carry `userData.atmosphereController` / `userData.analyticMaterial`.
  * @param {WeatherSnapshot} weatherSnap
+ * @param {any} astroData AstroSnapshot-like: sun/moon models, moon illumination and distance.
  */
 export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientLight, sky, weatherSnap, astroData) {
     if (!weatherSnap) return;
@@ -185,6 +219,12 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
         (atmosphere?.sunIntensityMultiplier ?? 1) *
         uvHarshness.sunIntensityMultiplier;
 
+    // --- PHYSICAL ATMOSPHERE (medium/high tiers) ---
+    /** @type {import('./atmosphere.js').AtmosphereController|null} */
+    const atmosphereController = sky?.userData?.atmosphereController?.active ? sky.userData.atmosphereController : null;
+    /** @type {[number, number, number]|null} */
+    let moonLutTint;
+
     // --- MOON LIGHTING ---
     let targetMoonIntensity = 0;
     let targetMoonColor = new THREE.Color(0x8899cc);
@@ -202,9 +242,16 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
 
         const cloudMoonFactor = 1 - (cloud / 100) * 0.9;
 
+        // Medium/high tiers read the Hillaire transmittance LUT (aerosol-aware);
+        // low keeps the model's Kasten–Young transmission.
+        const moonLut = atmosphereController?.getBodyTransmittance(getAltitudeRadFromPosition(moonLight.position));
+        moonLutTint = moonLut?.tint ?? null;
+        const moonTransmission = moonLut ? moonLut.transmission : moonModel.transmission;
         targetMoonIntensity =
             CELESTIAL_LIGHT_CONFIG.fullMoonIntensity *
-            moonModel.intensityFactor *
+            Math.pow(moonModel.oppositionSurge, CELESTIAL_CONFIG.moonPerceptualExponent) *
+            moonModel.distanceFactor *
+            moonTransmission *
             cloudMoonFactor *
             (atmosphere?.moonIntensityMultiplier ?? 1);
 
@@ -215,11 +262,15 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
             .lerp(
                 new THREE.Color(CELESTIAL_LIGHT_CONFIG.moonCoolColor),
                 moonModel.coolShift * CELESTIAL_LIGHT_CONFIG.moonCoolStrength
-            )
-            .lerp(
+            );
+        if (moonLutTint) {
+            targetMoonColor.multiply(tintColor(moonLutTint, CELESTIAL_LIGHT_CONFIG.lutMoonTintExponent));
+        } else {
+            targetMoonColor.lerp(
                 new THREE.Color(CELESTIAL_LIGHT_CONFIG.moonHorizonColor),
                 moonModel.horizonReddening * CELESTIAL_LIGHT_CONFIG.moonHorizonStrength
             );
+        }
 
         if (sev > 50) {
             targetMoonColor.lerp(new THREE.Color(0x2a2a35), 0.6);
@@ -227,8 +278,27 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
     }
 
     // Update Sky Shader
+    if (atmosphereController && sunLight) {
+        const overcast = clamp((cloud / 100 - 0.55) / 0.45, 0, 1);
+        atmosphereController.update({
+            sunPosition: sunLight.position,
+            moonPosition: moonLight?.position ?? null,
+            moonBrightness: clamp(targetMoonIntensity / CELESTIAL_LIGHT_CONFIG.fullMoonIntensity, 0, 1),
+            aerosol: weatherSnap.aerosol ?? null,
+            weatherHaze: clamp(
+                overcast * CELESTIAL_LIGHT_CONFIG.lutHazeOvercast +
+                    (sev / 100) * CELESTIAL_LIGHT_CONFIG.lutHazeSeverity +
+                    humidityHaze * CELESTIAL_LIGHT_CONFIG.lutHazeHumidity,
+                0,
+                1
+            )
+        });
+    }
+
     if (sky) {
-        const uniforms = sky.material.uniforms;
+        // The analytic material keeps its uniforms current on every tier, so a
+        // tier switch back to low lands on the right sky at once.
+        const uniforms = (sky.userData?.analyticMaterial ?? sky.material).uniforms;
 
         let scatteringSource = sunLight && sunLight.position ? sunLight.position.clone() : new THREE.Vector3(0, 1, 0);
         if (scatteringSource.y < -0.1 && moonLight && moonLight.position.y > 0) {
@@ -269,6 +339,11 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
             lowPressureHeaviness * 0.008;
         if (targetFogDensity > 0.03) targetFogDensity = 0.03;
 
+        // High tier: aerial perspective in the atmosphere's own horizon colour,
+        // thickened by its ground-level extinction (i.e. by the aerosol).
+        const aerial = atmosphereController?.getAerialPerspective() ?? null;
+        if (aerial) targetFogDensity = Math.min(0.03, targetFogDensity + aerial.density);
+
         scene.fog.density += (targetFogDensity - scene.fog.density) * 0.05;
 
         const fogColor = atmosphere?.skyFogColor
@@ -278,6 +353,7 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
         // toward a cooler, moist grey-blue mist instead.
         if (aqiHaze > 0) fogColor.lerp(new THREE.Color(0x8a7a5c), aqiHaze * 0.6);
         if (humidityHaze > 0) fogColor.lerp(new THREE.Color(0xb9c9d6), humidityHaze * 0.4);
+        if (aerial) fogColor.lerp(aerial.color, ATMOSPHERE_CONTROLLER_CONFIG.aerialColorBlend);
         scene.fog.color.lerp(fogColor, localTransitionSpeed);
     }
 
@@ -304,8 +380,16 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
         targetSunColor = new THREE.Color(0xfff0c0);
     }
 
-    // Horizon tint (use snap's code/cloud)
-    if (cloud < 70 && code < 60 && sunLight) {
+    // Horizon tint. LUT tiers: the transmittance LUT's own colour, which is
+    // where aerosol reddens (smoke) or yellows (dust) the sunlight. Low tier:
+    // the hand-tuned sunset ramp.
+    const sunLut =
+        atmosphereController && sunLight
+            ? atmosphereController.getBodyTransmittance(getAltitudeRadFromPosition(sunLight.position))
+            : null;
+    if (sunLut && sunLight && sunLight.position.y >= 0) {
+        targetSunColor.multiply(tintColor(sunLut.tint, CELESTIAL_LIGHT_CONFIG.lutSunTintExponent));
+    } else if (cloud < 70 && code < 60 && sunLight) {
         const sY = sunLight.position.y;
         if (sY >= 0 && sY < 10) {
             const sunsetColor = new THREE.Color(0xffaa55);
@@ -380,6 +464,13 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
 /**
  * Original triple-blend entry point (used by clock mode 3-zone).
  * Computes weighted values then delegates to the single applicator.
+ * @param {THREE.Scene|null} scene
+ * @param {THREE.DirectionalLight|null} sunLight
+ * @param {THREE.DirectionalLight|null} moonLight
+ * @param {THREE.AmbientLight} ambientLight
+ * @param {any} sky
+ * @param {{past?: WeatherSnapshot|null, current?: WeatherSnapshot|null, forecast?: WeatherSnapshot|null}} weatherData
+ * @param {any} astroData
  */
 export function updateWeatherLighting(scene, sunLight, moonLight, ambientLight, sky, weatherData, astroData) {
     if (!weatherData) return;
@@ -396,26 +487,26 @@ export function updateWeatherLighting(scene, sunLight, moonLight, ambientLight, 
 
     const weightedCloud = pastCloud * pastWeight + currentCloud * currentWeight + forecastCloud * forecastWeight;
 
-    const getSev = (data) =>
+    const getSev = (/** @type {WeatherSnapshot|null|undefined} */ data) =>
         data && data.severity !== undefined ? data.severity : getSeverity(data?.weatherCode || 0);
     const weightedSeverity =
         getSev(weatherData.past) * pastWeight +
         getSev(weatherData.current) * currentWeight +
         getSev(weatherData.forecast) * forecastWeight;
 
-    const getWind = (data) => data?.windSpeed || 0;
+    const getWind = (/** @type {WeatherSnapshot|null|undefined} */ data) => data?.windSpeed || 0;
     const weightedWind =
         getWind(weatherData.past) * pastWeight +
         getWind(weatherData.current) * currentWeight +
         getWind(weatherData.forecast) * forecastWeight;
 
-    const getHumidity = (data) => data?.humidity ?? 50;
+    const getHumidity = (/** @type {WeatherSnapshot|null|undefined} */ data) => data?.humidity ?? 50;
     const weightedHumidity =
         getHumidity(weatherData.past) * pastWeight +
         getHumidity(weatherData.current) * currentWeight +
         getHumidity(weatherData.forecast) * forecastWeight;
 
-    const getPressure = (data) => data?.pressure ?? 1013.25;
+    const getPressure = (/** @type {WeatherSnapshot|null|undefined} */ data) => data?.pressure ?? 1013.25;
     const weightedPressure =
         getPressure(weatherData.past) * pastWeight +
         getPressure(weatherData.current) * currentWeight +
@@ -432,7 +523,8 @@ export function updateWeatherLighting(scene, sunLight, moonLight, ambientLight, 
         aqi: weatherData.current?.aqi ?? null,
         pollenIntensity: weatherData.current?.pollenIntensity ?? 0,
         humidity: weightedHumidity,
-        pressure: weightedPressure
+        pressure: weightedPressure,
+        aerosol: weatherData.current?.aerosol ?? null
     };
 
     // Reuse the single implementation for actual application + sky/fog/transitions.

@@ -20,6 +20,14 @@ The Three.js `Sky` addon was replaced by `src/webgpu/materials/SkyMaterial.js`
 and caps its radiance at `SKY_MATERIAL_CONFIG.maxRadiance` so the solar disc no
 longer floods bloom. Hand-written GLSL shaders include the `LOG_DEPTH_*` chunks
 from `src/shaders.js` so they sort correctly against built-in materials.
+On medium and high tiers the dome's material is swapped for the Hillaire 2020
+atmosphere (`src/atmosphere.js` → `src/webgpu/materials/AtmosphereLUT.js`).
+Its three LUTs (transmittance 256×64, multiple scattering 32×32, sky view
+192×108) are fragment passes into half-float `WebGLRenderTarget`s on WebGL
+(GLSL in `shaders.js`) and TSL compute passes into `StorageTexture`s on
+WebGPU; both read the same uniforms from `sky/atmosphere-params.js`. The LUT
+sky material keeps the analytic sky's render state (no depth, drawn first,
+radiance capped). Low keeps the Preetham material.
 Reverse-Z is not used: Three r181's `WebGPURenderer` has no
 `reversedDepthBuffer` option, so WebGPU runs log depth as well;
 `aetherDebug.getRendererInfo()` reports `depthMode`, `logarithmicDepthBuffer`,
