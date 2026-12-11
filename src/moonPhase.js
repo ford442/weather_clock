@@ -1,5 +1,6 @@
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_FRAGMENT_PARS, LOG_DEPTH_VERTEX, LOG_DEPTH_VERTEX_PARS } from './shaders.js';
 import * as THREE from 'three';
+import { getLunarShadowFrame } from './effects/eclipse-visuals.js';
 import { createMoonMaterial, createMoonMaterialWebGPU } from './webgpu/materials/MoonMaterial.js';
 
 /** Tuning for the moon disk's own appearance (the light it casts lives in weatherLighting.js). */
@@ -82,6 +83,14 @@ uniform float uBrightness;
 uniform float uEarthshine;
 // How far extinction has reddened the moon (0 at the zenith, 1 near the horizon).
 uniform float uWarmth;
+// Lunar eclipse: unit tangent (world) from the disk centre toward the Earth's
+// shadow axis, its distance and the umbra/penumbra radii, all in moon radii,
+// and the Danjon brightness L (0 dark … 4 bright copper).
+uniform vec3 uShadowDir;
+uniform float uShadowOffset;
+uniform float uUmbraRadius;
+uniform float uPenumbraRadius;
+uniform float uDanjon;
 
 varying vec3 vNormal;
 varying vec3 vWorldPosition;
@@ -126,6 +135,19 @@ ${LOG_DEPTH_FRAGMENT}
     vec3 shadowedColor = mix(darkColor, earthshineColor, clamp(uEarthshine, 0.0, 1.0));
     vec3 finalColor = mix(shadowedColor, litColor, lightIntensity);
 
+    // Earth's shadow, measured on the disk as seen (moon radii): the penumbra
+    // greys the face gently, the umbra turns it to refracted-sunset copper.
+    if (uShadowOffset < uPenumbraRadius + 1.0) {
+        vec3 onDisk = normal - dot(normal, viewDir) * viewDir;
+        float d = length(onDisk - uShadowDir * uShadowOffset);
+        float umbra = 1.0 - smoothstep(uUmbraRadius - 0.06, uUmbraRadius + 0.06, d);
+        float penumbra = 1.0 - smoothstep(uUmbraRadius, uPenumbraRadius, d);
+        float l = clamp(uDanjon / 4.0, 0.0, 1.0);
+        vec3 copper = mix(vec3(0.16, 0.035, 0.02), vec3(0.78, 0.36, 0.14), l) * (0.25 + 0.75 * l);
+        vec3 shaded = litColor * (1.0 - 0.55 * penumbra);
+        finalColor = mix(shaded, copper * max(scatter * 1.6, 0.5), umbra);
+    }
+
     gl_FragColor = vec4(finalColor, 1.0);
 }
 `;
@@ -155,14 +177,26 @@ export function createMoon(_phase = 0) {
  * @param {THREE.Object3D} moonGroup
  * @param {THREE.Vector3} sunPosition
  * @param {MoonlightModel|null} [moonlight] Omit to leave the photometric uniforms untouched.
+ * @param {{lunar?: import('./sky/eclipses.js').LunarShadowState|null, danjonL?: number}|null} [eclipse]
+ *     Earth's shadow on the moon (see `sky/eclipses.js#getLunarShadow`) and the Danjon brightness to paint it with.
  */
-export function updateMoonVisuals(moonGroup, sunPosition, moonlight = null) {
+export function updateMoonVisuals(moonGroup, sunPosition, moonlight = null, eclipse = null) {
     const moon = moonGroup.getObjectByName('MoonMesh');
     if (!moon) return;
 
     const uniforms = /** @type {THREE.ShaderMaterial} */ (moon.material).uniforms;
     if (uniforms?.uSunPosition) {
         uniforms.uSunPosition.value.copy(sunPosition);
+    }
+    if (uniforms?.uShadowOffset) {
+        const lunar = eclipse?.lunar ?? null;
+        const inShadow = getLunarShadowFrame(moonGroup.position, sunPosition, lunar, uniforms.uShadowDir.value);
+        uniforms.uShadowOffset.value = inShadow && lunar ? lunar.offsetMoonRadii : 1e3;
+        if (inShadow && lunar) {
+            uniforms.uUmbraRadius.value = lunar.umbraRadiusMoonRadii;
+            uniforms.uPenumbraRadius.value = lunar.penumbraRadiusMoonRadii;
+            uniforms.uDanjon.value = eclipse?.danjonL ?? 2;
+        }
     }
     if (!moonlight) return;
 

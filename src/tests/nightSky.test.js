@@ -488,7 +488,8 @@ describe('night sky layer host', () => {
             'zodiac',
             'milkyWay',
             'aurora',
-            'satellites'
+            'satellites',
+            'meteors'
         ]);
         for (const { id, frame } of states) {
             expect(frame).toBe(id === 'aurora' ? SKY_FRAME.HORIZONTAL : SKY_FRAME.EQUATORIAL);
@@ -496,6 +497,8 @@ describe('night sky layer host', () => {
         expect(field.constellationLines.parent).toBe(field.skyGroup);
         expect(field.planetPoints.parent).toBe(field.skyGroup);
         expect(field.zodiac.group.parent).toBe(field.skyGroup);
+        // Meteor streaks radiate from fixed RA/Dec radiants, so they turn with the stars.
+        expect(field.layers.meteors.system.lines.parent).toBe(field.skyGroup);
 
         // The aurora hangs off the scene (alt/az), never the turning sky group.
         field.setObserver({ latitude: 64.1, longitude: -21.9, cloudCover: 0 });

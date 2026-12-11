@@ -3,6 +3,8 @@
  * No Three.js cost. Uses astro position if passed, else heuristic sun.
  */
 
+import { getEclipseOnDay } from '../sky/eclipses.js';
+import { drawEclipseGlyph } from '../ui/eclipse-glyph.js';
 import { AstronomyService } from '../astronomy.js';
 import { buildDailySceneSnapshot } from '../dailyScene.js';
 import { buildWeatherEffectConfig } from '../effects/weather-effects.js';
@@ -109,6 +111,10 @@ export function renderDailyPreview(
             ctx.fill();
         }
     }
+
+    // An eclipse visible from here on this day gets its glyph, top right.
+    const eclipse = repDate ? getEclipseOnDay(repDate, { latitude: lat, longitude: lon }) : null;
+    if (eclipse) drawEclipseGlyph(ctx, w - 12, 12, 6, eclipse);
 
     const precipType =
         effectConfig.precipType === 'rain'

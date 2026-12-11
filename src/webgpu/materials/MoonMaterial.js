@@ -9,7 +9,13 @@ export function createMoonMaterial() {
             // moonlight model (phase angle, distance, atmospheric extinction).
             uBrightness: { value: 1 },
             uEarthshine: { value: 0 },
-            uWarmth: { value: 0 }
+            uWarmth: { value: 0 },
+            // Lunar eclipse (see moonPhase.js#updateMoonVisuals); offset 1e3 = no shadow.
+            uShadowDir: { value: new THREE.Vector3(0, 1, 0) },
+            uShadowOffset: { value: 1e3 },
+            uUmbraRadius: { value: 2.6 },
+            uPenumbraRadius: { value: 4.8 },
+            uDanjon: { value: 2 }
         },
         vertexShader: moonVertexShader,
         fragmentShader: moonFragmentShader

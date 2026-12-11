@@ -36,6 +36,10 @@ interface SunlightModel {
     /** Atmospheric transmission, 1 at the zenith falling to 0 at the horizon. */
     transmission: number;
     horizonReddening: number;
+    /** Solar-eclipse obscuration for the observer, 0..1 (0 outside an eclipse). */
+    obscuration: number;
+    /** Surviving fraction of sunlight, `1 - obscuration`. */
+    eclipseFactor: number;
     intensityFactor: number;
 }
 
@@ -65,6 +69,11 @@ interface MoonlightModel {
     earthshine: number;
     /** Purkinje-shift weight: how far a dim phase should read blue. */
     coolShift: number;
+    /** Fraction of the disk inside Earth's umbra / penumbra during a lunar eclipse, 0..1. */
+    umbralFraction: number;
+    penumbralFraction: number;
+    /** Surviving fraction of moonlight in Earth's shadow, 1 outside an eclipse. */
+    eclipseFactor: number;
     /** True ratio to a mean-distance full moon at the zenith. */
     physicalIntensityFactor: number;
     /** Tone-mapped version of the above; what renderers should multiply by. */
@@ -88,6 +97,14 @@ interface AstroSnapshot {
     moonDistanceKm: number;
     sunlight: SunlightModel;
     moonlight: MoonlightModel;
+    /** Eclipse geometry at this instant (see `src/sky/eclipses.js`). */
+    eclipse?: AstroEclipseState;
+}
+
+/** Instantaneous eclipse state carried on an {@link AstroSnapshot}. */
+interface AstroEclipseState {
+    solar: import('./sky/eclipses.js').SolarObscuration;
+    lunar: import('./sky/eclipses.js').LunarShadowState;
 }
 
 interface WeatherSnapshot {
