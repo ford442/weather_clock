@@ -195,6 +195,14 @@ export function getActiveWeatherData(simulationTime, weatherData) {
     // Air quality is only ever "current" (no hourly/forecast timeline for it), so it's
     // attached directly rather than interpolated like the rest of `current`.
     current.aqi = weatherData.airQuality?.usAqi ?? null;
+    // Aerosol and ozone drive the atmosphere's colour, never a readout.
+    current.aerosol = weatherData.airQuality
+        ? {
+              aerosolOpticalDepth: weatherData.airQuality.aerosolOpticalDepth ?? null,
+              dust: weatherData.airQuality.dust ?? null,
+              ozone: weatherData.airQuality.ozone ?? null
+          }
+        : null;
     current.europeanAqi = weatherData.airQuality?.europeanAqi ?? null;
     current.pollenIntensity = getPollenIntensity(weatherData.airQuality?.pollen);
 

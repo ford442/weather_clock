@@ -13,6 +13,7 @@ import {
     addToScene
 } from '../scene-objects.js';
 import { initMoonWebGPU } from '../moonPhase.js';
+import { AtmosphereController } from '../atmosphere.js';
 import { getRequestedNativeKernels, initializeNativeRuntime } from '../native/native-runtime.js';
 
 /**
@@ -44,6 +45,14 @@ export async function createScene3d() {
 
     // Scene Objects
     const sky = await setupSky(isWebGPU);
+    // Physically based atmosphere on medium/high; low keeps the analytic sky.
+    const atmosphere = new AtmosphereController(sky, renderer, { isWebGPU });
+    try {
+        await atmosphere.setQuality(quality);
+    } catch (error) {
+        console.warn('Atmosphere LUTs unavailable; keeping the analytic sky:', error);
+        await atmosphere.setQuality('low');
+    }
     const sundial = setupSundial();
     const { moonGroup } = setupMoon();
     const weatherEffects = await setupWeatherEffects(scene, sundial, camera, isWebGPU, renderer);
@@ -60,6 +69,7 @@ export async function createScene3d() {
         renderer,
         pipeline,
         sky,
+        atmosphere,
         sundial,
         moonGroup,
         weatherEffects,

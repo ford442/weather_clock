@@ -114,6 +114,7 @@ export async function applyQualityTier(tier, scene3d) {
     resizeShadowMap(moonLight, config.moonShadowMapSize);
     await weatherEffects.setQuality?.(tier, config.particleDivisor);
     await scene3d.groundEffects?.setQuality?.(tier, config.particleDivisor);
+    await scene3d.atmosphere?.setQuality?.(tier);
 }
 
 // Configuration constants

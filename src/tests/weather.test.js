@@ -485,7 +485,9 @@ describe('WeatherService — air quality & alerts', () => {
                     european_aqi: 30,
                     birch_pollen: 15,
                     grass_pollen: 5,
-                    ragweed_pollen: null
+                    ragweed_pollen: null,
+                    aerosol_optical_depth: 0.21,
+                    dust: 14
                 }
             })
         });
@@ -501,8 +503,11 @@ describe('WeatherService — air quality & alerts', () => {
             ozone: 45,
             usAqi: 62,
             europeanAqi: 30,
+            aerosolOpticalDepth: 0.21,
+            dust: 14,
             pollen: { birch: 15, grass: 5, ragweed: null }
         });
+        expect(fetch.mock.calls.at(-1)[0]).toContain('aerosol_optical_depth');
     });
 
     it('falls back to null when air quality fetch fails with no cache', async () => {

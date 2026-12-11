@@ -119,6 +119,8 @@ interface WeatherSnapshot {
     aqi?: number | null;
     /** European AQI, attached alongside `aqi` on the "current" snapshot. */
     europeanAqi?: number | null;
+    /** Column aerosol + surface dust/ozone from the Air Quality API; colours the LUT atmosphere only. */
+    aerosol?: { aerosolOpticalDepth?: number | null; dust?: number | null; ozone?: number | null } | null;
     /** Pollen load 0..1 (see air-quality.js#getPollenIntensity), drives the pollen motes. */
     pollenIntensity?: number;
 }
@@ -189,7 +191,14 @@ interface WeatherData {
     regional: Array<{ name: string; temp: number }> | null;
     accuracy: ClockForecastAccuracy | null;
     /** Attached by main.js after the Air Quality API resolves. */
-    airQuality?: { usAqi?: number | null; europeanAqi?: number | null; pollen?: Record<string, number | null> } | null;
+    airQuality?: {
+        usAqi?: number | null;
+        europeanAqi?: number | null;
+        ozone?: number | null;
+        aerosolOpticalDepth?: number | null;
+        dust?: number | null;
+        pollen?: Record<string, number | null>;
+    } | null;
     /** Attached by main.js after the NWS alerts fetch resolves. */
     alerts?: Array<{ event: string; severity: string; headline: string; description: string }>;
     /** Attached by main.js once the 10-Day Forecast View lazily loads it. */
