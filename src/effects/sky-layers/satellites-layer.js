@@ -1,5 +1,6 @@
 import { SCENE_LAYOUT } from '../../scene-layout.js';
 import { SKY_FRAME, SkyLayer } from './sky-layer.js';
+import { getEphemerisClient } from '../../sky/ephemeris-client.js';
 
 export const SATELLITES_HOST_CONFIG = Object.freeze({
     /** Pull live satellite elements at most this often (wall clock); matches the service-worker TTL. */
@@ -27,7 +28,7 @@ function liveSatelliteElementsAllowed() {
 export class SatellitesLayer extends SkyLayer {
     /**
      * @param {import('./sky-layer.js').SkyLayerContext} context
-     * @param {{liveElements?: boolean}} [options]
+     * @param {{liveElements?: boolean, client?: import('../../sky/ephemeris-client.js').EphemerisClient}} [options]
      */
     constructor(context, options = {}) {
         super(context);
@@ -40,6 +41,7 @@ export class SatellitesLayer extends SkyLayer {
         /** @type {Promise<import('../satellite-layer.js').SatelliteLayer|null>|null} */
         this._load = null;
         this._liveElements = options.liveElements ?? liveSatelliteElementsAllowed();
+        this._client = options.client ?? null;
         this._refreshedAt = Number.NEGATIVE_INFINITY;
         this._webgpu = false;
         /** @type {import('./sky-layer.js').SkyObserverState|null} */
@@ -77,11 +79,19 @@ export class SatellitesLayer extends SkyLayer {
     _ensure() {
         if (this.layer) return Promise.resolve(this.layer);
         if (!this._load) {
-            this._load = import('../satellite-layer.js')
-                .then(async ({ SatelliteLayer }) => {
+            // With a worker, SGP4 and the element sets load there; the page only
+            // fetches the drawing layer.
+            const client = this._client ?? getEphemerisClient();
+            this._load = Promise.all([import('../satellite-layer.js'), client.createSatelliteEngine()])
+                .then(async ([{ SatelliteLayer }, engine]) => {
+                    if (this.context.disposed()) {
+                        engine.dispose();
+                        return null;
+                    }
                     const layer = new SatelliteLayer(this.context.parent, {
                         radius: SCENE_LAYOUT.orbital.radius,
-                        reducedMotion: this.reducedMotion
+                        reducedMotion: this.reducedMotion,
+                        engine
                     });
                     if (this._webgpu) await layer.initWebGPU();
                     if (this.context.disposed()) {
@@ -115,12 +125,28 @@ export class SatellitesLayer extends SkyLayer {
         const now = Date.now();
         if (now - this._refreshedAt < SATELLITES_HOST_CONFIG.refreshMs) return;
         this._refreshedAt = now;
-        import('../../sky/satelliteCatalog.js')
-            .then(({ loadLiveCatalog }) => loadLiveCatalog())
-            .then((catalog) => {
-                if (catalog.source === 'live') this.layer?.setCatalog(catalog);
+        const layer = this.layer;
+        const before = layer.catalog.catalogVersion;
+        layer.engine
+            .refreshLive()
+            .then((summary) => {
+                if (this.layer === layer && summary.catalogVersion !== before) layer.catalogChanged();
             })
             .catch((error) => console.warn('Satellite elements refresh failed:', error));
+    }
+
+    /**
+     * Draw the exact ephemeris for an instant (capture paths), no interpolation.
+     * @param {Date|number} date
+     * @returns {Promise<void>}
+     */
+    async syncTo(date) {
+        if (!this.visible || !this.layer) return;
+        const observer = this._observer;
+        await this.layer.syncTo(
+            date,
+            observer ? { latitude: observer.latitude, longitude: observer.longitude } : undefined
+        );
     }
 
     /** @param {import('./sky-layer.js').SkyObserverState} observer */
@@ -162,7 +188,8 @@ export class SatellitesLayer extends SkyLayer {
             tracked: summary?.tracked ?? 0,
             drawn: this.visible ? (summary?.drawn ?? 0) : 0,
             source: summary?.source ?? null,
-            epochAgeDays: summary?.epochAgeDays ?? null
+            epochAgeDays: summary?.epochAgeDays ?? null,
+            engine: summary?.engine ?? null
         };
     }
 

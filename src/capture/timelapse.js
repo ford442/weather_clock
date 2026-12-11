@@ -105,6 +105,11 @@ export class TimelapseRecorder {
                 if (this._cancelled) break;
                 await nextFrame();
                 if (this._cancelled) break;
+                // Solve the sky at the frame's exact instant first, so the
+                // frame never draws a worker sample interpolated from the last.
+                const frameTime = this.state.simulationTime.getTime() + frameDelta * 1000 * this.state.timeSpeed;
+                await this.animationController.syncEphemeris(new Date(frameTime));
+                if (this._cancelled) break;
                 this.animationController.update(frameDelta);
                 this._updateProgress((frame + 1) / totalFrames);
             }

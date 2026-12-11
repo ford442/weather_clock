@@ -393,3 +393,37 @@ test.describe('aurora', () => {
         await expect.poll(() => page.evaluate(() => window.aetherDebug.getAuroraState().visible)).toBe(false);
     });
 });
+
+test.describe('ephemeris worker', () => {
+    test.beforeEach(async ({ page }) => {
+        await mockExternalAPIs(page);
+    });
+
+    test('&worker=1 solves planets and satellites off the main thread', async ({ page }) => {
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        await launchApp(page, { query: 'worker=1' });
+
+        await page.evaluate(async () => {
+            window.setDebugTime(0);
+            window.setDebugWeather(0);
+            await window.aetherDebug.setSatellites(true);
+        });
+
+        await expect
+            .poll(() => page.evaluate(() => window.aetherDebug.getEphemerisState()), { timeout: 15_000 })
+            .toMatchObject({ mode: 'worker', workerFailed: false, requests: expect.any(Number) });
+        await expect
+            .poll(() => page.evaluate(() => window.aetherDebug.getEphemerisState().requests), { timeout: 15_000 })
+            .toBeGreaterThan(2);
+        await expect
+            .poll(() => page.evaluate(() => window.aetherDebug.getSkyBodies().catalog.satellites), {
+                timeout: 15_000
+            })
+            .toMatchObject({ loaded: true, engine: 'worker' });
+
+        const planets = await page.evaluate(() => window.aetherDebug.getPlanetPositions());
+        expect(planets.length).toBeGreaterThan(0);
+        expect(errors).toEqual([]);
+    });
+});

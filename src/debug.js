@@ -6,6 +6,7 @@ import { SCENE_LAYOUT } from './scene-layout.js';
 import { toggleDrawer, validateDomBindings, verifyZIndexStack } from './ui/chrome.js';
 import { getRendererInfo } from './webgpu/RendererFactory.js';
 import { describeSkyBodies } from './sky/skyBodies.js';
+import { getEphemerisClient } from './sky/ephemeris-client.js';
 
 /**
  * Generate debug weather timeline
@@ -172,6 +173,11 @@ export function setupDebugAPI(state, services, scene3d) {
         getMode: () => window.modeController?.getMode?.(),
         getSceneLayout: () => SCENE_LAYOUT,
         getRendererInfo: () => getRendererInfo(),
+        /** Where the planets/zodiac/SGP4 run (worker or inline) and how many requests went each way. */
+        getEphemerisState: () => {
+            const client = getEphemerisClient();
+            return { mode: client.inline ? 'inline' : 'worker', ...client.stats };
+        },
         /** Geocentric RA/Dec and apparent magnitude for each rendered planet. */
         getPlanetPositions: () => weatherEffects.starField?.getPlanetPositions?.() ?? [],
         /**

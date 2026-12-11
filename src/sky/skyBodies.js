@@ -32,7 +32,8 @@
  *   tracked: number,
  *   drawn: number,
  *   source: 'snapshot'|'live'|null,
- *   epochAgeDays: number|null
+ *   epochAgeDays: number|null,
+ *   engine: 'worker'|'inline'|null
  * }} SatelliteBudget
  *
  * @typedef {{
@@ -144,7 +145,8 @@ export function describeSkyBodies({
                 tracked: catalog.satellites?.tracked ?? 0,
                 drawn: catalog.satellites?.drawn ?? 0,
                 source: catalog.satellites?.source ?? null,
-                epochAgeDays: catalog.satellites?.epochAgeDays ?? null
+                epochAgeDays: catalog.satellites?.epochAgeDays ?? null,
+                engine: catalog.satellites?.engine ?? null
             }
         },
         sun: {

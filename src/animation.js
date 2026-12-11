@@ -14,6 +14,8 @@ import {
 } from './ui.js';
 import { updateAtmosphereTheme } from './atmosphereTheme.js';
 import { getQualityTier } from './rendering.js';
+import { GpuQualityGovernor, QUALITY_LADDER } from './app/gpu-quality.js';
+import { setFrameTimingSource } from './webgpu/RendererFactory.js';
 
 const ANIMATION_CONFIG = {
     realTimeScale: 1.0,
@@ -52,6 +54,20 @@ export class AnimationController {
         this.dailySceneLoadPromise = null;
         this.qualityChangeHandler = null;
         this.qualityChangePending = false;
+
+        // Measured GPU time drives quality when the backend can time frames;
+        // the FPS heuristic below is the fallback.
+        /** @type {import('./webgpu/GpuFrameTimer.js').GpuFrameTimer|null} */
+        this.gpuTimer = scene3d?.gpuTimer?.supported ? scene3d.gpuTimer : null;
+        this.gpuGovernor = this.gpuTimer ? new GpuQualityGovernor(getQualityTier()) : null;
+        this._lastGovernorCheck = 0;
+        if (scene3d?.gpuTimer) {
+            setFrameTimingSource(() => ({
+                ...scene3d.gpuTimer.getStats(),
+                rung: this.gpuGovernor ? { index: this.gpuGovernor.rung, ...this.gpuGovernor.current() } : null,
+                lastStep: this.gpuGovernor?.lastStep ?? null
+            }));
+        }
 
         // FPS tracking for auto-downgrade
         this.fpsSamples = [];
@@ -130,8 +146,10 @@ export class AnimationController {
             renderer
         } = scene3d;
 
-        // ── FPS tracking & auto-downgrade ──
-        if (typeof window !== 'undefined') {
+        // ── GPU-timed quality, else FPS tracking & auto-downgrade ──
+        if (this.gpuGovernor) {
+            this._governQuality();
+        } else if (typeof window !== 'undefined') {
             const now = performance.now();
             const fps = delta > 0 ? 1 / delta : 60;
             this.fpsSamples.push(fps);
@@ -406,7 +424,63 @@ export class AnimationController {
             updateAtmosphereTheme(renderer, scene, state.weatherData);
         }
 
+        this.gpuTimer?.begin();
         pipeline.render();
+        this.gpuTimer?.end();
+    }
+
+    /**
+     * The user chose a tier: it becomes the governor's ceiling and rung.
+     * @param {QualityTier} tier
+     */
+    onUserQualityTier(tier) {
+        this.gpuGovernor?.setUserTier(tier, performance.now());
+        this.gpuTimer?.reset();
+    }
+
+    /** Walk the quality ladder from the rolling GPU-time median (twice a second). */
+    _governQuality() {
+        const timer = /** @type {import('./webgpu/GpuFrameTimer.js').GpuFrameTimer} */ (this.gpuTimer);
+        const governor = /** @type {GpuQualityGovernor} */ (this.gpuGovernor);
+        const now = performance.now();
+        if (now - this._lastGovernorCheck < 500) return;
+        this._lastGovernorCheck = now;
+        const stats = timer.getStats();
+        this.performanceMetrics = {
+            ...this.performanceMetrics,
+            quality: getQualityTier(),
+            gpuMedianMs: stats.medianMs,
+            gpuSamples: stats.samples
+        };
+        if (typeof window !== 'undefined') window.aetherPerf = this.performanceMetrics;
+        if (this.qualityChangePending) return;
+        const next = governor.observe(stats.medianMs, stats.samples, now);
+        if (next == null) return;
+        const rung = QUALITY_LADDER[next];
+        const medianMs = Math.round((stats.medianMs ?? 0) * 10) / 10;
+        timer.reset();
+        const applySky = () => this.scene3d.weatherEffects?.starField?.setQuality?.(rung.sky);
+        if (rung.render === getQualityTier() || !this.qualityChangeHandler) {
+            applySky();
+            return;
+        }
+        this.qualityChangePending = true;
+        Promise.resolve()
+            .then(() => this.qualityChangeHandler(rung.render, { automatic: true, gpuMs: medianMs }))
+            .then(applySky)
+            .finally(() => {
+                this.qualityChangePending = false;
+            });
+    }
+
+    /**
+     * Bring the sky's ephemeris layers to an exact instant (no interpolation)
+     * before a capture renders it.
+     * @param {Date} [date]
+     * @returns {Promise<void>}
+     */
+    async syncEphemeris(date = this.state.simulationTime) {
+        await this.scene3d?.weatherEffects?.starField?.syncEphemeris?.(date);
     }
 
     _ensureDailyScene() {

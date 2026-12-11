@@ -7,7 +7,9 @@ import {
     julianCenturies,
     meanObliquity
 } from '../sky/celestialCoordinates.js';
-import { SIGN_WIDTH_DEG, ZODIAC_SIGNS, getZodiacState, signCuspLongitudeDeg } from '../sky/zodiac.js';
+import { SIGN_WIDTH_DEG, ZODIAC_SIGNS, signCuspLongitudeDeg } from '../sky/zodiac.js';
+import { getEphemerisClient } from '../sky/ephemeris-client.js';
+/** @typedef {ReturnType<typeof import('../sky/zodiac.js').getZodiacState>} ZodiacPlacements */
 import { createTextSprite } from './text-sprite.js';
 
 export const ZODIAC_CONFIG = Object.freeze({
@@ -79,7 +81,7 @@ export class ZodiacOverlay {
         /** Epoch the band geometry was last laid out for, in ms — the ayanamsa depends on it. */
         this._layoutDate = Date.now();
         this._placementsComputedAt = Number.NEGATIVE_INFINITY;
-        /** @type {ReturnType<typeof getZodiacState>|null} */
+        /** @type {ZodiacPlacements|null} */
         this._state = null;
         this._sunSignIndex = -1;
         this._moonSignIndex = -1;
@@ -237,9 +239,34 @@ export class ZodiacOverlay {
         if (!force && Math.abs(when - this._placementsComputedAt) < ZODIAC_CONFIG.recomputeMs) return;
         this._placementsComputedAt = when;
 
-        this._state = getZodiacState(when, { mode: this.mode });
-        this._sunSignIndex = this._state.sun.signIndex;
-        this._moonSignIndex = this._state.moon.signIndex;
+        const mode = this.mode;
+        getEphemerisClient().run(
+            'zodiac',
+            { when, mode },
+            (/** @type {import('../sky/ephemeris-bodies.js').ZodiacSample} */ sample) => {
+                if (mode === this.mode) this._applyPlacements(sample.state);
+            }
+        );
+    }
+
+    /**
+     * Solve the placements exactly at an instant (capture paths).
+     * @param {Date|number} date
+     * @returns {Promise<void>}
+     */
+    async syncTo(date) {
+        const when = date instanceof Date ? date.getTime() : Number(date);
+        const mode = this.mode;
+        const sample = await getEphemerisClient().request('zodiac', { when, mode });
+        this._placementsComputedAt = when;
+        if (mode === this.mode) this._applyPlacements(sample.state);
+    }
+
+    /** @param {ZodiacPlacements} state */
+    _applyPlacements(state) {
+        this._state = state;
+        this._sunSignIndex = state.sun.signIndex;
+        this._moonSignIndex = state.moon.signIndex;
         this._applyGlyphColors();
     }
 

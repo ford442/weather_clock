@@ -6,12 +6,13 @@ import { t } from '../i18n/strings.js';
  * Live quality-tier switching: stop the loop, re-budget the scene, restart.
  * Falls back to a reload if the live switch throws.
  * @param {{animationController: import('../animation.js').AnimationController, scene3d: any, clock: any, stats: any}} deps
- * @returns {(tier: QualityTier, options?: {automatic?: boolean, fps?: number}) => Promise<void>}
+ * @returns {(tier: QualityTier, options?: {automatic?: boolean, fps?: number, gpuMs?: number}) => Promise<void>}
  */
 export function createQualityChanger({ animationController, scene3d, clock, stats }) {
     let qualityChangeInProgress = false;
-    return async function changeQuality(tier, { automatic = false, fps = 0 } = {}) {
+    return async function changeQuality(tier, { automatic = false, fps = 0, gpuMs = 0 } = {}) {
         const current = getQualityTier();
+        if (!automatic) animationController.onUserQualityTier?.(tier);
         if (current === tier || qualityChangeInProgress) return;
 
         qualityChangeInProgress = true;
@@ -20,7 +21,7 @@ export function createQualityChanger({ animationController, scene3d, clock, stat
             await applyQualityTier(tier, scene3d);
             setQualityTier(tier);
             updateQualityButton(tier);
-            const reason = automatic ? ` after averaging ${fps} FPS` : '';
+            const reason = !automatic ? '' : gpuMs ? ` (GPU ${gpuMs} ms/frame)` : ` after averaging ${fps} FPS`;
             showToast(t('qualityChanged', tier.toUpperCase(), reason), automatic ? 'warning' : 'success');
             animationController.start(clock, stats);
         } catch (error) {

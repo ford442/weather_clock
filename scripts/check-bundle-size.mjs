@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const MAX_ENTRY_BYTES = 500_000;
@@ -37,3 +37,27 @@ if (!satellitesChunkKey) {
 if (entryImports.has(satellitesChunkKey) || (appChunk.imports || []).includes(satellitesChunkKey)) {
     throw new Error('The boot bundle statically imports the optional satellites chunk');
 }
+
+// The drawing half of the satellite layer is its own lazy chunk and must not
+// drag SGP4 in with it: with a worker, satellite.js only ever loads there.
+const layerChunk = manifestEntries.find((chunk) => chunk.name === 'satellite-layer');
+if (!layerChunk) {
+    throw new Error('Could not find the satellite-layer chunk in dist/.vite/manifest.json');
+}
+if ((layerChunk.imports || []).includes(satellitesChunkKey)) {
+    throw new Error('The satellite drawing layer statically imports the SGP4 satellites chunk');
+}
+
+// The ephemeris worker carries the planets, zodiac and SGP4. Vite emits it as
+// a standalone asset (not in the manifest), so look for it on disk.
+const assets = await readdir(resolve(distDir, 'assets'));
+const workerFile = assets.find((file) => /^ephemeris\.worker-[\w-]+\.js$/.test(file));
+if (!workerFile) {
+    throw new Error('Could not find the ephemeris worker in dist/assets');
+}
+const workerSource = await readFile(resolve(distDir, 'assets', workerFile), 'utf8');
+if (!workerSource.includes('ZARYA')) {
+    throw new Error(`The ephemeris worker ${workerFile} does not carry the satellite snapshot`);
+}
+const workerKb = ((await stat(resolve(distDir, 'assets', workerFile))).size / 1000).toFixed(2);
+console.log(`Ephemeris worker ${workerFile}: ${workerKb} kB`);

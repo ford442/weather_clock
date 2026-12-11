@@ -91,14 +91,28 @@ export const DEFAULT_OPTIONS = Object.freeze(
  * @property {string[]|null} features
  * @property {Record<string, number>|null} limits
  * @property {Record<string, boolean|number|string>|null} contextAttributes
+ * @property {ContextPolicy|null} [contextPolicy]
  */
 
 /** @type {RendererInfo|null} */
 let lastRendererInfo = null;
 
-/** @returns {RendererInfo|null} */
+/** @type {(() => Record<string, unknown>)|null} */
+let frameTimingSource = null;
+
+/**
+ * Register where `getRendererInfo().frameTiming` reads from (the animation
+ * loop's GPU frame timer and quality governor).
+ * @param {(() => Record<string, unknown>)|null} source
+ */
+export function setFrameTimingSource(source) {
+    frameTimingSource = source;
+}
+
+/** @returns {(RendererInfo & {frameTiming: Record<string, unknown>|null})|null} */
 export function getRendererInfo() {
-    return lastRendererInfo;
+    if (!lastRendererInfo) return null;
+    return { ...lastRendererInfo, frameTiming: frameTimingSource?.() ?? null };
 }
 
 function isTestMode() {
@@ -212,13 +226,106 @@ function applySharedRendererState(renderer, options) {
 }
 
 /**
+ * @typedef {{
+ *   powerPreference: 'high-performance'|'low-power',
+ *   antialias: boolean,
+ *   postAA: boolean,
+ *   reason: string
+ * }} ContextPolicy
+ */
+
+export const CONTEXT_POLICY_CONFIG = Object.freeze({
+    /** At or above this device pixel ratio, FXAA in the post chain replaces MSAA. */
+    postAAMinDpr: 2,
+    /** Never hold boot for the Battery API longer than this. */
+    batteryTimeoutMs: 250
+});
+
+/**
+ * Which context options this device should get. Pure, so it can be tested.
+ *
+ * - `powerPreference`: a kiosk (wall display, plugged in) asks for the
+ *   high-performance GPU; a laptop or phone running on battery asks for
+ *   low-power; anything else keeps high-performance.
+ * - `antialias`: on high-DPR screens the post chain runs FXAA on the final
+ *   image, so MSAA on top would pay twice (multisampled targets are expensive
+ *   at 3× DPR on mobile). Lower-DPR screens keep MSAA and skip FXAA.
+ *
+ * @param {{devicePixelRatio?: number, kiosk?: boolean, discharging?: boolean|null}} device
+ * @returns {ContextPolicy}
+ */
+export function resolveContextPolicy({ devicePixelRatio = 1, kiosk = false, discharging = null } = {}) {
+    const powerPreference = !kiosk && discharging === true ? 'low-power' : 'high-performance';
+    const postAA = devicePixelRatio >= CONTEXT_POLICY_CONFIG.postAAMinDpr;
+    const reason = kiosk ? 'kiosk' : discharging === true ? 'battery' : discharging === false ? 'charging' : 'default';
+    return { powerPreference, antialias: !postAA, postAA, reason };
+}
+
+/**
+ * Is the page running as a kiosk? `?kiosk=1`, or launched fullscreen (the
+ * installed PWA's `display: fullscreen`).
+ * @returns {boolean}
+ */
+function isKioskLaunch() {
+    if (typeof window === 'undefined') return false;
+    try {
+        if (new URLSearchParams(window.location.search).get('kiosk') === '1') return true;
+        return !!window.matchMedia?.('(display-mode: fullscreen)').matches;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Battery discharging? `null` when the Battery API is missing or slow.
+ * @returns {Promise<boolean|null>}
+ */
+async function readBatteryDischarging() {
+    const nav = /** @type {any} */ (typeof navigator !== 'undefined' ? navigator : null);
+    if (typeof nav?.getBattery !== 'function') return null;
+    try {
+        const battery = await Promise.race([
+            nav.getBattery(),
+            new Promise((resolve) => setTimeout(() => resolve(null), CONTEXT_POLICY_CONFIG.batteryTimeoutMs))
+        ]);
+        return battery ? !battery.charging : null;
+    } catch {
+        return null;
+    }
+}
+
+/** @type {ContextPolicy|null} */
+let lastContextPolicy = null;
+
+/** @returns {ContextPolicy|null} */
+export function getContextPolicy() {
+    return lastContextPolicy;
+}
+
+/**
  * Create a renderer and append its canvas to the given container.
  * @param {HTMLElement|null} canvasContainer
  * @param {Partial<RendererFactoryOptions>} [userOptions]
  * @returns {Promise<{renderer: THREE.WebGLRenderer|import('three/webgpu').WebGPURenderer, isWebGPU: boolean, softwareRenderer: boolean, info: RendererInfo}>}
  */
 export async function createRenderer(canvasContainer, userOptions = {}) {
-    const options = /** @type {RendererFactoryOptions} */ ({ ...DEFAULT_OPTIONS, ...userOptions });
+    const policy = resolveContextPolicy({
+        devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+        kiosk: isKioskLaunch(),
+        discharging: await readBatteryDischarging()
+    });
+    // Explicit options from the caller still win over the device policy.
+    lastContextPolicy = {
+        ...policy,
+        powerPreference: /** @type {any} */ (userOptions.powerPreference ?? policy.powerPreference),
+        antialias: userOptions.antialias ?? policy.antialias
+    };
+    const options = /** @type {RendererFactoryOptions} */ ({
+        ...DEFAULT_OPTIONS,
+        powerPreference: policy.powerPreference,
+        antialias: policy.antialias,
+        ...userOptions
+    });
     const forceWebGL = hasForceWebGLParam() || consumeWebGLFallbackRequest();
     const testMode = isTestMode();
 
@@ -254,7 +361,10 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
                 preserveDrawingBuffer: options.preserveDrawingBuffer,
                 powerPreference: options.powerPreference,
                 logarithmicDepthBuffer: options.logarithmicDepthBuffer,
-                requiredLimits: { ...GPU_PARTICLE_REQUIRED_LIMITS }
+                requiredLimits: { ...GPU_PARTICLE_REQUIRED_LIMITS },
+                // Optional: three requests every feature the adapter has, and
+                // only times passes when 'timestamp-query' is among them.
+                trackTimestamp: true
             });
 
             await renderer.init();
@@ -266,6 +376,7 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
             }
 
             lastRendererInfo = {
+                contextPolicy: lastContextPolicy,
                 backend: 'webgpu',
                 softwareRenderer: false,
                 logarithmicDepthBuffer: !!(renderer.logarithmicDepthBuffer ?? options.logarithmicDepthBuffer),
@@ -281,6 +392,8 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
                 features: inspection.features,
                 limits: inspection.limits,
                 contextAttributes: {
+                    antialias: !!options.antialias,
+                    powerPreference: options.powerPreference,
                     outputColorSpace: String(options.outputColorSpace),
                     logarithmicDepthBuffer: !!options.logarithmicDepthBuffer
                 }
@@ -342,6 +455,7 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
     const contextAttributes = gl?.getContextAttributes?.() || null;
 
     lastRendererInfo = {
+        contextPolicy: lastContextPolicy,
         backend: 'webgl',
         softwareRenderer,
         logarithmicDepthBuffer: !!(renderer.capabilities?.logarithmicDepthBuffer ?? options.logarithmicDepthBuffer),

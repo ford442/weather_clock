@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createRenderer, createPostProcessingPipeline, requestWebGLFallback } from './webgpu/index.js';
-import { getRendererInfo } from './webgpu/RendererFactory.js';
+import { getContextPolicy, getRendererInfo } from './webgpu/RendererFactory.js';
 import { t } from './i18n/strings.js';
 import { SCENE_LAYOUT } from './scene-layout.js';
 
@@ -191,7 +191,9 @@ export async function setupRendering() {
         threshold: RENDERING_CONFIG.bloomThreshold,
         strength: config.disableBloom ? 0 : RENDERING_CONFIG.bloomStrength * config.bloomStrengthMultiplier,
         radius: RENDERING_CONFIG.bloomRadius,
-        disableBloom: config.disableBloom
+        disableBloom: config.disableBloom,
+        // The context was created without MSAA on this device; FXAA instead.
+        fxaa: !!getContextPolicy()?.postAA
     });
 
     // Handle window resize

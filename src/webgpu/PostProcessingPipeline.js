@@ -34,7 +34,9 @@ import * as THREE from 'three';
  * @param {THREE.Scene} scene
  * @param {THREE.Camera} camera
  * @param {boolean} isWebGPU
- * @param {{strength?: number, radius?: number, threshold?: number, disableBloom?: boolean}} [bloomOptions]
+ * @param {{strength?: number, radius?: number, threshold?: number, disableBloom?: boolean, fxaa?: boolean}} [bloomOptions]
+ *   `fxaa` runs FXAA as the last pass, for contexts created without MSAA; the chain then
+ *   always renders through post-processing, bloom or not.
  * @returns {Promise<PostProcessingPipeline>}
  */
 export async function createPostProcessingPipeline(renderer, scene, camera, isWebGPU, bloomOptions = {}) {
@@ -42,12 +44,14 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
     const radius = bloomOptions.radius ?? 0.4;
     const threshold = bloomOptions.threshold ?? 0.85;
     const disableBloom = bloomOptions.disableBloom ?? false;
+    const useFxaa = bloomOptions.fxaa ?? false;
 
     if (isWebGPU) {
         try {
             const { PostProcessing } = await import('three/webgpu');
-            const { pass, uniform, uv, vec2, sin, time, smoothstep } = await import('three/tsl');
+            const { pass, uniform, uv, vec2, sin, time, smoothstep, renderOutput } = await import('three/tsl');
             const { bloom } = await import('three/addons/tsl/display/BloomNode.js');
+            const fxaa = useFxaa ? (await import('three/addons/tsl/display/FXAANode.js')).fxaa : null;
 
             const pp = new PostProcessing(renderer);
             const scenePass = pass(scene, camera);
@@ -65,11 +69,21 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
             const shimmeredScenePassColor = scenePassColor.uv(shimmeredUv);
 
             const bloomPass = bloom(scenePassColor, strength, radius, threshold);
-            pp.outputNode = shimmeredScenePassColor.add(bloomPass);
             let bloomEnabled = !disableBloom;
+            // FXAA wants display-referred input, so tone map + colour-convert
+            // first and switch off the chain's own output transform.
+            const finish = (/** @type {any} */ node) => (fxaa ? fxaa(renderOutput(node)) : node);
+            const withBloom = finish(shimmeredScenePassColor.add(bloomPass));
+            const withoutBloom = fxaa ? finish(shimmeredScenePassColor) : null;
+            if (fxaa) pp.outputColorTransform = false;
+            const selectOutput = () => {
+                pp.outputNode = bloomEnabled || !withoutBloom ? withBloom : withoutBloom;
+                pp.needsUpdate = true;
+            };
+            selectOutput();
 
             return {
-                render: () => (bloomEnabled ? pp.render() : renderer.render(scene, camera)),
+                render: () => (bloomEnabled || fxaa ? pp.render() : renderer.render(scene, camera)),
                 setSize: (w, h) => {
                     renderer.setSize(w, h);
                     pp.needsUpdate = true;
@@ -78,7 +92,11 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
                     pp.needsUpdate = true;
                 },
                 setBloom: (options = {}) => {
-                    bloomEnabled = options.enabled ?? bloomEnabled;
+                    const next = options.enabled ?? bloomEnabled;
+                    if (next !== bloomEnabled) {
+                        bloomEnabled = next;
+                        if (fxaa) selectOutput();
+                    }
                     if (options.strength != null) bloomPass.strength.value = options.strength;
                     if (options.radius != null) bloomPass.radius.value = options.radius;
                     if (options.threshold != null) bloomPass.threshold.value = options.threshold;
@@ -151,18 +169,43 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
     const heatShimmerPass = new ShaderPass(heatShimmerShader);
     composer.addPass(heatShimmerPass);
 
+    /** @type {any} */
+    let fxaaPass = null;
+    if (useFxaa) {
+        const { FXAAShader } = await import('three/addons/shaders/FXAAShader.js');
+        fxaaPass = new ShaderPass(FXAAShader);
+        composer.addPass(fxaaPass);
+    }
+    const updateFxaaResolution = () => {
+        if (!fxaaPass) return;
+        const ratio = renderer.getPixelRatio();
+        fxaaPass.material.uniforms.resolution.value.set(
+            1 / (window.innerWidth * ratio),
+            1 / (window.innerHeight * ratio)
+        );
+    };
+    updateFxaaResolution();
+    bloomPass.enabled = !disableBloom;
+
     let shimmerClockMs = 0;
 
     return {
         render: () => {
             shimmerClockMs = performance.now();
             heatShimmerPass.uniforms.uTime.value = shimmerClockMs * 0.001;
-            return bloomEnabled ? composer.render() : renderer.render(scene, camera);
+            return bloomEnabled || fxaaPass ? composer.render() : renderer.render(scene, camera);
         },
-        setSize: (w, h) => composer.setSize(w, h),
-        setPixelRatio: (pixelRatio) => composer.setPixelRatio(pixelRatio),
+        setSize: (w, h) => {
+            composer.setSize(w, h);
+            updateFxaaResolution();
+        },
+        setPixelRatio: (pixelRatio) => {
+            composer.setPixelRatio(pixelRatio);
+            updateFxaaResolution();
+        },
         setBloom: (options = {}) => {
             bloomEnabled = options.enabled ?? bloomEnabled;
+            bloomPass.enabled = bloomEnabled;
             if (options.strength != null) bloomPass.strength = options.strength;
             if (options.radius != null) bloomPass.radius = options.radius;
             if (options.threshold != null) bloomPass.threshold = options.threshold;

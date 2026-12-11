@@ -38,8 +38,15 @@ function formatTimestamp(date) {
  * @param {any} deps.pipeline post-processing pipeline ({render, setSize, setPixelRatio})
  * @param {any} deps.state shared application state (uses simulationTime)
  * @param {(message: string, type?: string, durationMs?: number) => void} [deps.showToast]
+ * @param {(date: Date) => Promise<void>} [deps.syncEphemeris] exact sky ephemeris before the frame renders
  */
-export async function capturePhoto({ renderer, pipeline, state, showToast = () => {} }) {
+export async function capturePhoto({
+    renderer,
+    pipeline,
+    state,
+    showToast = () => {},
+    syncEphemeris = async () => {}
+}) {
     const canvas = renderer.domElement;
     const previousRatio = renderer.getPixelRatio();
     const exportRatio = computeExportPixelRatio(previousRatio);
@@ -48,6 +55,7 @@ export async function capturePhoto({ renderer, pipeline, state, showToast = () =
     // view doubles as a capture preview flash.
     document.body.classList.add('capture-mode');
     try {
+        await syncEphemeris(state.simulationTime);
         renderer.setPixelRatio(exportRatio);
         renderer.setSize(window.innerWidth, window.innerHeight);
         pipeline.setPixelRatio?.(exportRatio);
