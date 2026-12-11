@@ -76,3 +76,39 @@ jobs:
                       playwright-report/
                       test-results/
                   if-no-files-found: ignore
+
+    # Non-blocking burn-down for the strict-mode family (noImplicitAny first).
+    # Reports the error count per src/ directory in the job summary; remove this
+    # job once `strict: true` lands in tsconfig.json.
+    typecheck-strict:
+        runs-on: ubuntu-latest
+        continue-on-error: true
+
+        steps:
+            - name: Checkout repository
+              uses: actions/checkout@v4
+
+            - name: Set up Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: 20
+                  cache: 'npm'
+
+            - name: Install Node dependencies
+              run: npm ci
+
+            - name: Type-check with tsconfig.strict.json (non-blocking)
+              run: |
+                  set +e
+                  npm run --silent typecheck:strict > strict.log
+                  status=$?
+                  {
+                      echo "### Strict type-check: $(grep -c 'error TS' strict.log) errors"
+                      echo
+                      echo '| errors | path |'
+                      echo '| -----: | ---- |'
+                      grep -oE '^src/[^/(]+(/[^/(]+)?' strict.log | sed -E 's#^(src/[^/]+)/.*#\1/#' \
+                          | sort | uniq -c | sort -rn | awk '{print "| " $1 " | `" $2 "` |"}'
+                  } >> "$GITHUB_STEP_SUMMARY"
+                  cat strict.log
+                  exit $status

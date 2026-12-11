@@ -55,7 +55,10 @@
 
 import { RAD_TO_DEG, equatorialToHorizontal, localSiderealTime } from './celestialCoordinates.js';
 
-/** Wrap degrees into [0, 360). */
+/** Wrap degrees into [0, 360).
+ * @param {number} degrees
+ * @returns {number}
+ */
 function normalizeCompass(degrees) {
     const wrapped = degrees % 360;
     return wrapped < 0 ? wrapped + 360 : wrapped;
