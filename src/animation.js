@@ -1,6 +1,8 @@
 // Animation loop and time management
 import * as THREE from 'three';
 import { updateMoonVisuals } from './moonPhase.js';
+import { EclipseCorona, alignMoonForSolarEclipse } from './effects/eclipse-visuals.js';
+import { estimateDanjonL } from './sky/eclipses.js';
 import { updateWeatherLighting } from './weatherLighting.js';
 import { getActiveWeatherData } from './weather-simulation.js';
 import {
@@ -50,6 +52,8 @@ export class AnimationController {
         this._lastSparklineHour = -1;
         this._lastSunriseDay = -1; // track day to avoid per-frame DOM updates
         this.dailyScene = null;
+        /** @type {EclipseCorona|null} */
+        this.eclipseCorona = null;
         this.dailySceneClass = null;
         this.dailySceneLoadPromise = null;
         this.qualityChangeHandler = null;
@@ -226,6 +230,9 @@ export class AnimationController {
             sundial.update(state.simulationTime, astroData);
 
             sunLight.position.copy(astroData.sunPosition);
+            // During a solar eclipse the scene moon is laid over the sun at the
+            // observer's real (topocentric) separation.
+            alignMoonForSolarEclipse(astroData.moonPosition, astroData.sunPosition, astroData.eclipse?.solar);
             moonGroup.position.copy(astroData.moonPosition);
             moonGroup.lookAt(0, 0, 0);
             moonLight.position.copy(astroData.moonPosition);
@@ -240,7 +247,15 @@ export class AnimationController {
         } // end !inForecastVignette guard for sundial/astro
 
         if (astroData?.sunPosition) {
-            updateMoonVisuals(moonGroup, astroData.sunPosition, astroData.moonlight);
+            const lunar = astroData.eclipse?.lunar ?? null;
+            updateMoonVisuals(moonGroup, astroData.sunPosition, astroData.moonlight, {
+                lunar,
+                danjonL: lunar?.umbralFraction
+                    ? estimateDanjonL(state.weatherData?.airQuality?.aerosolOpticalDepth)
+                    : undefined
+            });
+            if (!this.eclipseCorona) this.eclipseCorona = new EclipseCorona(scene);
+            this.eclipseCorona.update(astroData.sunPosition, astroData.eclipse?.solar);
         }
 
         // ── Time display ──

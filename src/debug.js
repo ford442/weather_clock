@@ -1,4 +1,5 @@
 // Debug utilities and tools
+import { getSkyEvents } from './sky/skyEvents.js';
 import { updateWeatherLighting } from './weatherLighting.js';
 import { updateWeatherDisplay } from './ui.js';
 import { buildHourlyTimelineFromDay } from './dailyForecast.js';
@@ -220,6 +221,20 @@ export function setupDebugAPI(state, services, scene3d) {
                 satellites: starField.showSatellites,
                 milkyWay: starField.getMilkyWayState?.() ?? null,
                 opacity: starField._opacity
+            };
+        },
+        /** Next eclipses (with local circumstances), current obscuration, active meteor showers and the streak pool. */
+        getSkyEvents: () => {
+            const starField = weatherEffects.starField;
+            return {
+                ...getSkyEvents({
+                    date: starField?.observerDate ?? state.simulationTime,
+                    latitude: starField?.latitude ?? weatherService.latitude ?? 40.7128,
+                    longitude: starField?.longitude ?? weatherService.longitude ?? -74.006,
+                    cloudCover: starField?.cloudCover ?? 0,
+                    lightPollution: starField?.lightPollution ?? 0
+                }),
+                streaks: starField?.getMeteorState?.() ?? null
             };
         },
         /** Sun/Moon/planet placements in the twelve signs, under the active convention. */

@@ -29,6 +29,7 @@ import { PLANET_LAYER_CONFIG, PlanetLayer } from './sky-layers/planet-layer.js';
 import { ZodiacLayer } from './sky-layers/zodiac-layer.js';
 import { MilkyWayLayer } from './sky-layers/milky-way-layer.js';
 import { AuroraLayer } from './sky-layers/aurora-layer.js';
+import { MeteorsLayer } from './sky-layers/meteors-layer.js';
 import { SATELLITES_HOST_CONFIG, SatellitesLayer } from './sky-layers/satellites-layer.js';
 
 export { magnitudeToBrightness, magnitudeToPointSize };
@@ -177,7 +178,8 @@ export class StarField {
             satellites: this._register(
                 SKY_FRAME.EQUATORIAL,
                 (context) => new SatellitesLayer(context, { liveElements: options.liveSatelliteElements })
-            )
+            ),
+            meteors: this._register(SKY_FRAME.EQUATORIAL, (context) => new MeteorsLayer(context))
         };
 
         // `mesh` stays the primary catalog drawable so existing callers that reach
@@ -624,6 +626,11 @@ export class StarField {
      */
     getMilkyWayState() {
         return this.layers.milkyWay.getState();
+    }
+
+    /** Meteor streak pool and the shower activity behind it, for `aetherDebug.getSkyEvents()`. */
+    getMeteorState() {
+        return this.layers.meteors.getState();
     }
 
     /** Catalog sizes behind the current sky, for the debug API and tests. */

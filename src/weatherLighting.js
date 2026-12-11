@@ -210,12 +210,16 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
         astroData?.sunlight ??
         (weatherSnap.time ? getSunlightModel(weatherSnap.time, getAltitudeRadFromPosition(sunLight?.position)) : null);
     const solarIrradianceFactor = sunlightModel?.irradianceFactor ?? 1;
+    // A solar eclipse takes the hidden fraction of the disk out of the light,
+    // so the scene dims and the sundial's shadow fades with it.
+    const solarEclipseFactor = sunlightModel?.eclipseFactor ?? 1;
     const targetSunIntensity =
         baseSunIntensity *
         cloudSunFactor *
         severityFactor *
         dayFactor *
         solarIrradianceFactor *
+        solarEclipseFactor *
         (atmosphere?.sunIntensityMultiplier ?? 1) *
         uvHarshness.sunIntensityMultiplier;
 
@@ -252,6 +256,7 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
             Math.pow(moonModel.oppositionSurge, CELESTIAL_CONFIG.moonPerceptualExponent) *
             moonModel.distanceFactor *
             moonTransmission *
+            (moonModel.eclipseFactor ?? 1) *
             cloudMoonFactor *
             (atmosphere?.moonIntensityMultiplier ?? 1);
 
@@ -360,7 +365,9 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
     // Ambient target
     const nightAmbient = 0.05;
     const dayAmbient = 0.5;
-    const targetAmbientIntensity = nightAmbient + (dayAmbient - nightAmbient) * dayFactor;
+    // Skylight is sunlight too: under totality the sky goes deep twilight blue.
+    const targetAmbientIntensity =
+        nightAmbient + (dayAmbient - nightAmbient) * dayFactor * Math.pow(solarEclipseFactor, 0.6);
 
     // Sun color (single uses the snap's code + cloud)
     let targetSunColor;

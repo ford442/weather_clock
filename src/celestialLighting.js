@@ -178,7 +178,8 @@ export function getMoonDistanceFactor(distanceKm) {
  * should be tinted, and how much ashen earthshine fills its dark limb.
  * @param {{fraction?: number, phase?: number, angle?: number}|null|undefined} moonIllumination
  *   SunCalc's getMoonIllumination() result.
- * @param {{altitudeRad?: number, distanceKm?: number|null}} [options]
+ * @param {{altitudeRad?: number, distanceKm?: number|null, umbralFraction?: number, penumbralFraction?: number}} [options]
+ *   `umbralFraction`/`penumbralFraction` come from `sky/eclipses.js#getLunarShadow` during a lunar eclipse.
  * @returns {MoonlightModel}
  */
 export function getMoonlightModel(moonIllumination, options = {}) {
@@ -194,9 +195,16 @@ export function getMoonlightModel(moonIllumination, options = {}) {
     const transmission = getAtmosphericTransmission(altitudeRad);
     const horizonReddening = getHorizonReddening(altitudeRad);
 
-    const physicalIntensityFactor = oppositionSurge * distanceFactor * transmission;
+    const umbralFraction = clamp(Number(options.umbralFraction) || 0, 0, 1);
+    const penumbralFraction = clamp(Number(options.penumbralFraction) || 0, umbralFraction, 1);
+    const eclipseFactor = getLunarEclipseLightFactor(umbralFraction, penumbralFraction);
+
+    const physicalIntensityFactor = oppositionSurge * distanceFactor * transmission * eclipseFactor;
     const intensityFactor =
-        Math.pow(oppositionSurge, CELESTIAL_CONFIG.moonPerceptualExponent) * distanceFactor * transmission;
+        Math.pow(oppositionSurge, CELESTIAL_CONFIG.moonPerceptualExponent) *
+        distanceFactor *
+        transmission *
+        eclipseFactor;
 
     // Earthshine is sunlight bounced off the Earth onto the Moon's night side.
     // It peaks near new moon, when the Earth is full as seen from the Moon and
@@ -222,9 +230,38 @@ export function getMoonlightModel(moonIllumination, options = {}) {
         horizonReddening,
         earthshine,
         coolShift,
+        umbralFraction,
+        penumbralFraction,
+        eclipseFactor,
         physicalIntensityFactor,
         intensityFactor
     };
+}
+
+/**
+ * How much of the Sun's light survives a partial or total solar eclipse: the
+ * uncovered fraction of the disk. (Limb darkening would make a thin crescent
+ * a little dimmer still; at this scene's dynamic range that is invisible.)
+ * @param {number} obscuration - Fraction of the solar disk's area hidden, 0…1.
+ * @returns {number} 0…1
+ */
+export function getSolarEclipseLightFactor(obscuration) {
+    return clamp(1 - (Number(obscuration) || 0), 0, 1);
+}
+
+/**
+ * How much moonlight survives the Earth's shadow. The umbra keeps ~2–3% (the
+ * sunlight refracted through Earth's atmosphere — what makes it copper); the
+ * outer penumbra only takes off a fraction, which is why a penumbral eclipse
+ * is barely noticeable.
+ * @param {number} umbralFraction - Fraction of the disk inside the umbra, 0…1.
+ * @param {number} penumbralFraction - Fraction inside the penumbra (umbra included), 0…1.
+ * @returns {number} 0…1
+ */
+export function getLunarEclipseLightFactor(umbralFraction, penumbralFraction) {
+    const umbra = clamp(Number(umbralFraction) || 0, 0, 1);
+    const penumbra = clamp(Number(penumbralFraction) || 0, umbra, 1);
+    return clamp(1 - 0.97 * umbra - 0.35 * (penumbra - umbra), 0, 1);
 }
 
 /**
@@ -235,9 +272,10 @@ export function getMoonlightModel(moonIllumination, options = {}) {
  * colour work only.
  * @param {Date|string|number} [date]
  * @param {number} [altitudeRad]
+ * @param {number} [obscuration] - Solar-eclipse obscuration for this observer (`sky/eclipses.js`), 0…1.
  * @returns {SunlightModel}
  */
-export function getSunlightModel(date = new Date(), altitudeRad = 0) {
+export function getSunlightModel(date = new Date(), altitudeRad = 0, obscuration = 0) {
     const distanceAu = getEarthSunDistanceAu(date);
     const irradianceFactor = getSolarIrradianceFactor(date);
     const altitude = Number(altitudeRad) || 0;
@@ -247,6 +285,8 @@ export function getSunlightModel(date = new Date(), altitudeRad = 0) {
         altitudeRad: altitude,
         transmission: getAtmosphericTransmission(altitude),
         horizonReddening: getHorizonReddening(altitude),
-        intensityFactor: irradianceFactor
+        obscuration: clamp(Number(obscuration) || 0, 0, 1),
+        eclipseFactor: getSolarEclipseLightFactor(obscuration),
+        intensityFactor: irradianceFactor * getSolarEclipseLightFactor(obscuration)
     };
 }

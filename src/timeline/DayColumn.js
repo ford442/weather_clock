@@ -1,3 +1,5 @@
+import { getEclipseOnDay } from '../sky/eclipses.js';
+import { drawEclipseGlyph } from '../ui/eclipse-glyph.js';
 import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_FRAGMENT_PARS, LOG_DEPTH_VERTEX, LOG_DEPTH_VERTEX_PARS } from '../shaders.js';
 // DayColumn.js - 3D Weather Timeline Visualization Component
 // Represents a single day as a vertical column with temperature gradient and weather particles
@@ -305,6 +307,11 @@ ${LOG_DEPTH_FRAGMENT}
         ctx.fillText(hi, w / 2 - 38, 100);
         ctx.fillStyle = '#8fd9ff';
         ctx.fillText(lo, w / 2 + 38, 100);
+
+        // Eclipse days carry a glyph in the card's corner — graphic, not text.
+        const eclipse = getEclipseOnDay(this.data.date);
+        this.eclipse = eclipse;
+        if (eclipse) drawEclipseGlyph(ctx, w - 24, 24, 11, eclipse);
 
         const texture = new THREE.CanvasTexture(canvas);
         texture.minFilter = THREE.LinearFilter;

@@ -2,6 +2,7 @@
 import SunCalc from 'suncalc';
 import * as THREE from 'three';
 import { CELESTIAL_CONFIG, getMoonlightModel, getSunlightModel } from './celestialLighting.js';
+import { getLunarShadow, getSolarObscuration } from './sky/eclipses.js';
 
 export class AstronomyService {
     constructor() {
@@ -48,6 +49,11 @@ export class AstronomyService {
             ? moonPos.distance
             : CELESTIAL_CONFIG.moonMeanDistanceKm;
 
+        // Eclipses: the topocentric obscuration (solar) and the Earth's shadow on
+        // the Moon (lunar) feed the same light models, so the scene really dims.
+        const solarEclipse = getSolarObscuration(when, latitude, longitude);
+        const lunarEclipse = getLunarShadow(when);
+
         return {
             latitude,
             longitude,
@@ -59,11 +65,14 @@ export class AstronomyService {
             sunAltitude: sunPos.altitude,
             moonAltitude: moonPos.altitude,
             moonDistanceKm,
-            sunlight: getSunlightModel(when, sunPos.altitude),
+            sunlight: getSunlightModel(when, sunPos.altitude, solarEclipse.obscuration),
             moonlight: getMoonlightModel(moonIllum, {
                 altitudeRad: moonPos.altitude,
-                distanceKm: moonDistanceKm
-            })
+                distanceKm: moonDistanceKm,
+                umbralFraction: lunarEclipse.umbralFraction,
+                penumbralFraction: lunarEclipse.penumbralFraction
+            }),
+            eclipse: { solar: solarEclipse, lunar: lunarEclipse }
         };
     }
 
@@ -84,7 +93,8 @@ export class AstronomyService {
             moonPosition: data.moonPosition.clone(),
             moonIllumination: { ...data.moonIllumination },
             sunlight: { ...data.sunlight },
-            moonlight: { ...data.moonlight }
+            moonlight: { ...data.moonlight },
+            eclipse: data.eclipse ? { solar: { ...data.eclipse.solar }, lunar: { ...data.eclipse.lunar } } : undefined
         };
     }
 
