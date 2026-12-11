@@ -21,15 +21,22 @@ function manualChunks(id) {
         return 'three-webgpu';
     }
 
-    // The optional satellite layer: SGP4, the TLE snapshot, and the layer
-    // itself. Only fetched when someone turns satellites on.
+    // The satellite drawing layer: Three.js buffers only, no SGP4. Fetched the
+    // first time someone turns satellites on, on either ephemeris path.
+    if (normalizedId.endsWith('/src/effects/satellite-layer.js')) {
+        return 'satellite-layer';
+    }
+
+    // SGP4, the TLE snapshot and the satellite ephemeris. Normally these live in
+    // the ephemeris worker (built separately); this chunk is the inline
+    // fallback, only fetched when no worker is available.
     if (
         normalizedId.includes('/node_modules/satellite.js/') ||
         normalizedId.endsWith('/src/sky/satellites.js') ||
         normalizedId.endsWith('/src/sky/satelliteCatalog.js') ||
         normalizedId.endsWith('/src/sky/data/satellite-snapshot.json') ||
         normalizedId.endsWith('/src/sky/satellite-wasm-stub.js') ||
-        normalizedId.endsWith('/src/effects/satellite-layer.js')
+        normalizedId.endsWith('/src/sky/ephemeris-satellites.js')
     ) {
         return 'satellites';
     }
@@ -69,6 +76,11 @@ export default defineConfig({
                 replacement: fileURLToPath(new URL('./src/sky/satellite-wasm-stub.js', import.meta.url))
             }
         ]
+    },
+    // The ephemeris worker is a module worker; ES output lets it code-split
+    // and keeps `import.meta.url` working inside it.
+    worker: {
+        format: 'es'
     },
     server: {
         // Bind IPv4 as well as IPv6 so Cursor Cloud port forwarding (127.0.0.1)

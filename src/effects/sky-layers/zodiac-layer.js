@@ -46,6 +46,11 @@ export class ZodiacLayer extends SkyLayer {
         this.overlay.update(fade.bright);
     }
 
+    /** @param {Date|number} date */
+    syncTo(date) {
+        return this.visible ? this.overlay.syncTo(date) : Promise.resolve();
+    }
+
     getState() {
         return this.overlay.getState();
     }

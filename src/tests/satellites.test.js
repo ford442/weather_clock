@@ -15,6 +15,7 @@ import {
 } from '../sky/satellites.js';
 import { getSnapshotCatalog, loadLiveCatalog } from '../sky/satelliteCatalog.js';
 import { SATELLITE_LAYER_CONFIG, SatelliteLayer } from '../effects/satellite-layer.js';
+import { createInlineEngine } from '../sky/ephemeris-satellites.js';
 import { StarField } from '../effects/star-field.js';
 import { describeSkyBodies } from '../sky/skyBodies.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
@@ -325,7 +326,7 @@ describe('SatelliteLayer', () => {
 
     function makeLayer(options = {}) {
         const parent = new THREE.Group();
-        const layer = new SatelliteLayer(parent, { radius: 2000, catalog: snapshot, ...options });
+        const layer = new SatelliteLayer(parent, { radius: 2000, engine: createInlineEngine(snapshot), ...options });
         layer.setVisible(true);
         return { parent, layer };
     }

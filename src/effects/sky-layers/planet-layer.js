@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createStarFieldMaterial } from '../../webgpu/materials/StarFieldMaterial.js';
-import { equatorialToVector, julianCenturies, precessFromJ2000 } from '../../sky/celestialCoordinates.js';
-import { NAKED_EYE_PLANETS, getPlanetPositions } from '../../sky/planets.js';
+import { NAKED_EYE_PLANETS } from '../../sky/planets.js';
+import { getEphemerisClient } from '../../sky/ephemeris-client.js';
 import { createTextSprite } from '../text-sprite.js';
 import { SKY_FRAME, SkyLayer } from './sky-layer.js';
 import {
@@ -43,6 +43,7 @@ export class PlanetLayer extends SkyLayer {
         this.frame = SKY_FRAME.EQUATORIAL;
         this.showLabels = false;
         this._computedAt = Number.NEGATIVE_INFINITY;
+        this.disposed = false;
         /** @type {import('../../sky/planets.js').PlanetPosition[]} */
         this.positions = [];
         this.ids = NAKED_EYE_PLANETS.slice();
@@ -130,9 +131,37 @@ export class PlanetLayer extends SkyLayer {
         if (!force && Math.abs(when - this._computedAt) < PLANET_LAYER_CONFIG.recomputeMs) return;
         this._computedAt = when;
 
+        getEphemerisClient().run(
+            'planets',
+            { when, ids: this.ids, radius: this.context.radius },
+            (/** @type {import('../../sky/ephemeris-bodies.js').PlanetSample} */ sample) => this._apply(sample)
+        );
+    }
+
+    /**
+     * Solve exactly at an instant and draw it (capture paths).
+     * @param {Date|number} date
+     * @returns {Promise<void>}
+     */
+    async syncTo(date) {
+        const when = date instanceof Date ? date.getTime() : Number(date);
+        const sample = await getEphemerisClient().request('planets', {
+            when,
+            ids: this.ids,
+            radius: this.context.radius
+        });
+        this._computedAt = when;
+        this._apply(sample);
+    }
+
+    /**
+     * Copy a planet sample (worker or inline) into the point buffers.
+     * @param {import('../../sky/ephemeris-bodies.js').PlanetSample} sample
+     */
+    _apply(sample) {
+        if (this.disposed) return;
         const radius = this.context.radius;
-        this.positions = getPlanetPositions(when, this.ids);
-        const centuries = julianCenturies(when);
+        this.positions = sample.positions;
         const positions = this.geometry.getAttribute('position');
         const sizes = this.geometry.getAttribute('size');
         const colors = this.geometry.getAttribute('aColor');
@@ -140,9 +169,10 @@ export class PlanetLayer extends SkyLayer {
         for (let i = 0; i < this.ids.length; i++) {
             const planet = this.positions[i];
             if (!planet) continue;
-            const { ra, dec } = precessFromJ2000(planet.ra, planet.dec, centuries);
-            const vector = equatorialToVector(ra, dec, radius);
-            positions.setXYZ(i, vector.x, vector.y, vector.z);
+            const x = sample.xyz[i * 3];
+            const y = sample.xyz[i * 3 + 1];
+            const z = sample.xyz[i * 3 + 2];
+            positions.setXYZ(i, x, y, z);
             // Planets shine steadily rather than twinkling, so they are drawn a
             // touch larger than a star of the same magnitude to stay findable.
             sizes.setX(i, magnitudeToPointSize(planet.magnitude) + 1.5);
@@ -151,7 +181,7 @@ export class PlanetLayer extends SkyLayer {
             colors.setXYZ(i, r * brightness, g * brightness, b * brightness);
 
             const label = this.labels.find((sprite) => sprite.userData.planetId === planet.id);
-            if (label) label.position.set(vector.x, vector.y + radius * 0.045, vector.z);
+            if (label) label.position.set(x, y + radius * 0.045, z);
         }
         positions.needsUpdate = true;
         sizes.needsUpdate = true;
@@ -212,6 +242,7 @@ export class PlanetLayer extends SkyLayer {
     }
 
     dispose() {
+        this.disposed = true;
         this.disposeLabels();
         disposeBatch(this.context.parent, /** @type {any} */ (this.points), this.geometry);
     }

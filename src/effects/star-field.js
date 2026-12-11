@@ -396,6 +396,22 @@ export class StarField {
     }
 
     /**
+     * Bring every ephemeris-driven layer (planets, zodiac placements,
+     * satellites) to the exact instant, skipping interpolation. Photo and
+     * time-lapse capture await this before rendering so a frame never depends
+     * on when a worker reply happened to land.
+     * @param {Date|number} [date]
+     * @returns {Promise<void>}
+     */
+    async syncEphemeris(date = this.observerDate) {
+        await Promise.all([
+            this.layers.planets.syncTo(date),
+            this.layers.zodiac.syncTo(date),
+            this.layers.satellites.syncTo(date)
+        ]);
+    }
+
+    /**
      * Re-budget the sky for a quality tier. The filler field is allocated once
      * at full size and then drawn partially, so switching tiers costs a draw
      * range rather than a geometry rebuild — which also means the WebGPU

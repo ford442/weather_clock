@@ -1,3 +1,4 @@
+import { GpuFrameTimer } from '../webgpu/GpuFrameTimer.js';
 import Stats from 'three/addons/libs/stats.module.js';
 
 import { setupRendering, getQualityTier } from '../rendering.js';
@@ -67,7 +68,8 @@ export async function createScene3d() {
         sunLight,
         moonLight,
         ambientLight,
-        controls
+        controls,
+        gpuTimer: new GpuFrameTimer(renderer, isWebGPU)
     };
     return { scene3d, clock, isWebGPU, quality };
 }

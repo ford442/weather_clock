@@ -15,7 +15,14 @@ export function setupCapture({ state, renderer, pipeline, animationController, m
         showToast
     });
 
-    const takePhoto = () => capturePhoto({ renderer, pipeline, state, showToast });
+    const takePhoto = () =>
+        capturePhoto({
+            renderer,
+            pipeline,
+            state,
+            showToast,
+            syncEphemeris: (date) => animationController.syncEphemeris(date)
+        });
     const toggleTimelapse = () => {
         if (recorder.isRecording) recorder.cancel();
         else recorder.start();
