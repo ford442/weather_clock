@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { createStarFieldMaterial, createStarFieldMaterialWebGPU } from '../webgpu/materials/StarFieldMaterial.js';
+import { createStarFieldMaterial, loadStarFieldNodeModules } from '../webgpu/materials/StarFieldMaterial.js';
+import { createSizedSprites } from './sky-layers/star-batch.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
 import { SATELLITE_SAMPLE_CONFIG } from '../sky/satellite-sample-config.js';
 
@@ -31,8 +32,19 @@ export const SATELLITE_LAYER_CONFIG = Object.freeze({
     /** Never sample further apart than this, in simulated time. */
     maxStepMs: 10 * 60 * 1000,
     /** Peak trail brightness, on top of the sky's twilight fade. */
-    trailOpacity: 0.5
+    trailOpacity: 0.5,
+    /**
+     * WebGPU only: `Line` is 1 px there, so the ISS trail is drawn as a ribbon
+     * of overlapping sized beads in the same instanced sprite pass as the
+     * satellites. Beads per trail segment, and the head bead's size (in the
+     * star field's point-size units) before it tapers with the fade.
+     */
+    ribbonBeadsPerSegment: 4,
+    ribbonHeadSize: 3.2
 });
+
+/** Instance slots the WebGPU ribbon needs beyond the satellites themselves. */
+const RIBBON_CAPACITY = (SATELLITE_SAMPLE_CONFIG.trailSamples - 1) * SATELLITE_LAYER_CONFIG.ribbonBeadsPerSegment + 1;
 
 /**
  * The optional satellite layer: naked-eye satellites as steady moving points on
@@ -74,6 +86,14 @@ export class SatelliteLayer {
         /** @type {import('../sky/satellites.js').SatelliteObserver} */
         this._observer = { latitude: 0, longitude: 0 };
         this._trailVertices = 0;
+        /** Satellites written this frame (instances [0, drawn)). */
+        this._drawn = 0;
+        /** WebGPU ribbon beads written after them (instances [drawn, drawn + beads)). */
+        this._ribbonBeads = 0;
+        /** True once the points are WebGPU sized sprites. */
+        this._sprites = false;
+        /** @type {import('../webgpu/materials/StarFieldMaterial.js').StarFieldNodeModules|null} */
+        this._nodeModules = null;
 
         // Worker path: the two samples bracketing the clock, and pacing.
         /** @type {SatelliteSample|null} */
@@ -98,20 +118,41 @@ export class SatelliteLayer {
     // ── Geometry construction ────────────────────────────────────────────────
 
     _buildPoints() {
-        const capacity = Math.max(1, this.catalog.tracked);
+        const capacity = Math.max(1, this.catalog.tracked) + RIBBON_CAPACITY;
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(capacity * 3), 3));
         geometry.setAttribute('size', new THREE.BufferAttribute(new Float32Array(capacity), 1));
         geometry.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(capacity * 3), 3));
         geometry.setDrawRange(0, 0);
 
-        /** @type {THREE.Material} */
+        /** CPU-side instance data; the drawable reads it on either backend. */
+        this.geometry = geometry;
+        const modules = this._nodeModules;
+        if (modules) {
+            // Regrown after WebGPU init: straight to sprites.
+            this.material?.dispose();
+            const sprites = createSizedSprites(geometry, modules, this.radius, { twinkle: false });
+            /** @type {THREE.Material} */
+            this.material = /** @type {any} */ (sprites.material);
+            /** @type {THREE.Points|THREE.Sprite} */
+            this.points = sprites.drawable;
+            this.group.add(this.points);
+            this._syncCount();
+            return;
+        }
         this.material = this.material ?? createStarFieldMaterial({ twinkle: false });
         this._setUniform('uHorizonRadius', this.radius);
         this.points = new THREE.Points(geometry, this.material);
         this.points.renderOrder = -1;
         this.points.frustumCulled = false;
         this.group.add(this.points);
+    }
+
+    /** Publish the instance count (satellites + ribbon beads) to the drawable. */
+    _syncCount() {
+        const count = this._drawn + this._ribbonBeads;
+        this.geometry.setDrawRange(0, count);
+        if (this._sprites) /** @type {THREE.Sprite} */ (this.points).count = count;
     }
 
     _buildTrail() {
@@ -157,10 +198,10 @@ export class SatelliteLayer {
      */
     catalogChanged() {
         this.catalog = this.engine.summary();
-        const capacity = this.points.geometry.getAttribute('size').count;
+        const capacity = this.geometry.getAttribute('size').count - RIBBON_CAPACITY;
         if (this.catalog.tracked > capacity) {
             this.group.remove(this.points);
-            this.points.geometry.dispose();
+            this.geometry.dispose();
             this._buildPoints();
         }
         this._resetSamples();
@@ -334,14 +375,14 @@ export class SatelliteLayer {
      * @param {number} t
      */
     _applyBlend(a, b, t) {
-        const geometry = this.points.geometry;
+        const geometry = this.geometry;
         const positions = /** @type {THREE.BufferAttribute} */ (geometry.getAttribute('position'));
         const sizes = /** @type {THREE.BufferAttribute} */ (geometry.getAttribute('size'));
         const colors = /** @type {THREE.BufferAttribute} */ (geometry.getAttribute('aColor'));
         const outXyz = /** @type {Float32Array} */ (positions.array);
         const outSize = /** @type {Float32Array} */ (sizes.array);
         const outColor = /** @type {Float32Array} */ (colors.array);
-        const capacity = sizes.count;
+        const capacity = sizes.count - RIBBON_CAPACITY;
         const n = Math.min(a.tracked, b.tracked);
         const radius = this.radius;
         let drawn = 0;
@@ -375,7 +416,8 @@ export class SatelliteLayer {
             }
             drawn++;
         }
-        geometry.setDrawRange(0, drawn);
+        this._drawn = drawn;
+        this._syncCount();
         positions.needsUpdate = true;
         sizes.needsUpdate = true;
         colors.needsUpdate = true;
@@ -394,6 +436,7 @@ export class SatelliteLayer {
         if (count === 0 && (this.reducedMotion || nearer.trailCount === 0)) {
             this._trailVertices = 0;
             this.trail.geometry.setDrawRange(0, 0);
+            this._writeRibbon();
             return;
         }
         const positions = /** @type {THREE.BufferAttribute} */ (this.trail.geometry.getAttribute('position'));
@@ -409,6 +452,49 @@ export class SatelliteLayer {
         this.trail.geometry.setDrawRange(0, vertices);
         positions.needsUpdate = true;
         colors.needsUpdate = true;
+        this._writeRibbon();
+    }
+
+    /**
+     * WebGPU: lay the ISS trail into the sprite batch as a tapered ribbon of
+     * overlapping beads, right after the satellites, so it draws in the same
+     * instanced pass. Brightness and width follow the trail's own fade colour.
+     * A no-op on WebGL, where the additive `Line` carries the trail.
+     */
+    _writeRibbon() {
+        const vertices = this._sprites && !this.reducedMotion ? this._trailVertices : 0;
+        this._ribbonBeads = 0;
+        if (vertices > 1) {
+            const trailXyz = /** @type {Float32Array} */ (this.trail.geometry.getAttribute('position').array);
+            const trailColor = /** @type {Float32Array} */ (this.trail.geometry.getAttribute('color').array);
+            const outXyz = /** @type {Float32Array} */ (this.geometry.getAttribute('position').array);
+            const outSize = /** @type {Float32Array} */ (this.geometry.getAttribute('size').array);
+            const outColor = /** @type {Float32Array} */ (this.geometry.getAttribute('aColor').array);
+            const { ribbonBeadsPerSegment: per, ribbonHeadSize, trailOpacity } = SATELLITE_LAYER_CONFIG;
+            let peak = 1e-6;
+            for (let k = 0; k < vertices; k++) {
+                peak = Math.max(peak, trailColor[k * 3], trailColor[k * 3 + 1], trailColor[k * 3 + 2]);
+            }
+            const beads = (vertices - 1) * per + 1;
+            for (let j = 0; j < beads; j++) {
+                const f = j / per;
+                const k = Math.min(vertices - 2, Math.floor(f));
+                const u = f - k;
+                const o = (this._drawn + j) * 3;
+                let level = 0;
+                for (let c = 0; c < 3; c++) {
+                    const a = trailColor[k * 3 + c];
+                    const value = a + (trailColor[(k + 1) * 3 + c] - a) * u;
+                    outXyz[o + c] = trailXyz[k * 3 + c] + (trailXyz[(k + 1) * 3 + c] - trailXyz[k * 3 + c]) * u;
+                    outColor[o + c] = value * trailOpacity;
+                    level = Math.max(level, value / peak);
+                }
+                outSize[this._drawn + j] = ribbonHeadSize * (0.25 + 0.75 * level);
+            }
+            this._ribbonBeads = beads;
+        }
+        this._syncCount();
+        for (const name of ['position', 'size', 'aColor']) this.geometry.getAttribute(name).needsUpdate = true;
     }
 
     // ── Public surface ───────────────────────────────────────────────────────
@@ -431,9 +517,10 @@ export class SatelliteLayer {
         this.group.visible = true;
         this._setUniform('uOpacity', baseOpacity);
         this._setUniform('uHorizonRadius', this.radius);
-        this.points.visible = this.points.geometry.drawRange.count > 0;
+        this.points.visible = this._drawn + this._ribbonBeads > 0;
         this.trailMaterial.opacity = baseOpacity * SATELLITE_LAYER_CONFIG.trailOpacity;
-        this.trail.visible = !this.reducedMotion && this._trailVertices > 1;
+        // On WebGPU the ribbon beads in the sprite pass replace the 1-px line.
+        this.trail.visible = !this._sprites && !this.reducedMotion && this._trailVertices > 1;
     }
 
     /**
@@ -455,27 +542,39 @@ export class SatelliteLayer {
                 : null;
         return {
             tracked: this.catalog.tracked,
-            drawn: this.points.geometry.drawRange.count,
+            drawn: this._drawn,
             source: this.catalog.source,
             epochAgeDays: age,
             engine: this.engine.inline ? 'inline' : 'worker'
         };
     }
 
-    async initWebGPU() {
-        const material = await createStarFieldMaterialWebGPU({ twinkle: false });
-        const oldMaterial = this.material;
-        this.material = material;
-        this.points.material = material;
-        this._setUniform('uHorizonRadius', this.radius);
-        oldMaterial?.dispose?.();
+    /**
+     * Swap the 1-px `Points` for magnitude-sized instanced sprites (#169's
+     * path, shared with the catalog stars and planets). The ISS trail moves
+     * into the same pass as a bead ribbon.
+     * @param {import('../webgpu/materials/StarFieldMaterial.js').StarFieldNodeModules} [modules]
+     */
+    async initWebGPU(modules) {
+        if (this._sprites) return;
+        const resolved = modules ?? (await loadStarFieldNodeModules());
+        const sprites = createSizedSprites(this.geometry, resolved, this.radius, { twinkle: false });
+        sprites.drawable.visible = this.points.visible;
+        this.group.remove(this.points);
+        this.group.add(sprites.drawable);
+        this.material.dispose();
+        this.material = /** @type {any} */ (sprites.material);
+        this.points = sprites.drawable;
+        this._nodeModules = resolved;
+        this._sprites = true;
+        this._writeRibbon();
     }
 
     dispose() {
-        for (const object of [this.points, this.trail]) {
-            this.group.remove(object);
-            object.geometry.dispose();
-        }
+        this.group.remove(this.points);
+        this.geometry.dispose();
+        this.group.remove(this.trail);
+        this.trail.geometry.dispose();
         this.material.dispose();
         this.trailMaterial.dispose();
         this.parent.remove(this.group);

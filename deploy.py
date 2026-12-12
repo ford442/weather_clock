@@ -9,6 +9,7 @@ never be committed to this repository.
 import io
 import json
 import os
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -163,6 +164,26 @@ def deploy_bundle(
     return False
 
 
+def build_with_proxy(data_proxy_url: str) -> None:
+    """Run the production build with the sky-feed proxy baked in (see proxy/)."""
+    env = dict(os.environ)
+    if data_proxy_url:
+        env["VITE_DATA_PROXY_URL"] = data_proxy_url
+    print(f"Building (VITE_DATA_PROXY_URL={data_proxy_url or '<none>'}) ...")
+    subprocess.run(["npm", "run", "build"], check=True, env=env)
+
+
+def bundle_mentions(build_path: Path, needle: str) -> bool:
+    """True if any built JS asset contains needle (the proxy base URL)."""
+    for file in build_path.rglob("*.js"):
+        try:
+            if needle in file.read_text(encoding="utf-8", errors="ignore"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def main() -> None:
     try:
         config = load_config()
@@ -171,11 +192,21 @@ def main() -> None:
         project_name = setting(config, "DEPLOY_PROJECT_NAME", "project_name", "weather-clock")
         build_dir = setting(config, "DEPLOY_BUILD_DIR", "build_dir", "dist")
         target_folder = setting(config, "DEPLOY_FOLDER", "target_folder", project_name)
+        data_proxy_url = setting(config, "DATA_PROXY_URL", "data_proxy_url")
     except RuntimeError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(2)
 
+    if "--build" in sys.argv[1:]:
+        build_with_proxy(data_proxy_url)
+
     build_path = Path(build_dir)
+    if data_proxy_url and build_path.is_dir() and not bundle_mentions(build_path, data_proxy_url):
+        print(
+            f"WARNING: data_proxy_url '{data_proxy_url}' is not in {build_dir}/; "
+            "rerun with --build so the sky feeds go through the proxy.",
+            file=sys.stderr,
+        )
     if not build_path.is_dir():
         print(f"ERROR: Build directory '{build_dir}/' does not exist.", file=sys.stderr)
         print("Run the production build before deploying.", file=sys.stderr)

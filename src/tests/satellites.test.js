@@ -376,6 +376,35 @@ describe('SatelliteLayer', () => {
         expect(layer.points.visible).toBe(true);
     });
 
+    it('draws magnitude-sized sprites on WebGPU, with the ISS trail as a ribbon in the same pass', async () => {
+        const webgpu = await import('three/webgpu');
+        const tsl = await import('three/tsl');
+        const { layer } = makeLayer();
+        layer.setDate(nightPass, NYC);
+        const drawn = layer.getSummary().drawn;
+        await layer.initWebGPU({ webgpu, tsl });
+        layer.update(1);
+
+        expect(layer.points).toBeInstanceOf(THREE.Sprite);
+        expect(layer.material.userData.sizedSprites).toBe(true);
+        // One pass: satellites, then the ribbon beads after them.
+        const beads = (SATELLITE_LAYER_CONFIG.trailSamples - 1) * SATELLITE_LAYER_CONFIG.ribbonBeadsPerSegment + 1;
+        expect(layer.points.count).toBe(drawn + beads);
+        expect(layer.getSummary().drawn).toBe(drawn);
+        expect(layer.trail.visible).toBe(false);
+
+        // Sizes follow magnitude: brightest first, never all equal.
+        const size = layer.geometry.getAttribute('size');
+        expect(size.getX(0)).toBeGreaterThan(0);
+        // The ribbon tapers from the ISS head toward the tail.
+        expect(size.getX(drawn)).toBeGreaterThan(size.getX(drawn + beads - 1));
+
+        layer.setReducedMotion(true);
+        layer.setDate(nightPass, NYC);
+        expect(layer.points.count).toBe(drawn);
+        layer.dispose();
+    });
+
     it('fades with the sky and hides entirely when the sky does', () => {
         const { layer } = makeLayer();
         layer.setDate(nightPass, NYC);

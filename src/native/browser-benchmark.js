@@ -6,6 +6,12 @@ import {
     stepParticlesJS
 } from './js-kernels.js';
 import { createJSRuntime, getNativeRuntime } from './native-runtime.js';
+import { initializeNativeRuntime } from './wasm-runtime.js';
+
+/** Load every WASM kernel and make it the active runtime (benchmark only). */
+export function installBenchmarkRuntime() {
+    return initializeNativeRuntime({ kernels: ['cloudNoise', 'particles', 'forecast'] });
+}
 
 const WARMUPS = 10;
 const SAMPLES = 25;
@@ -54,7 +60,7 @@ function createForecastDay() {
 export function runBrowserNativeBenchmarks() {
     const wasmRuntime = getNativeRuntime();
     if (Object.values(wasmRuntime.backends).some((backend) => backend !== 'wasm-simd')) {
-        throw new Error('Run benchmarks with ?native=1 so every WASM kernel is enabled.');
+        throw new Error('WASM kernels failed to load; see the [NativeRuntime] warning.');
     }
     const jsRuntime = createJSRuntime();
     const width = 512;

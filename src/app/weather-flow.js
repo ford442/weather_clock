@@ -38,10 +38,11 @@ export const WEATHER_FLOW_CONFIG = Object.freeze({
  * indicator, the offline pill, rate-limit retries, and the best-effort extras
  * (daily forecast, air quality, alerts). One live fetch runs at a time across
  * startup, the refresh timer, rate-limit retries and the Retry button.
- * @param {{state: AppState, weatherService: import('../weather.js').WeatherService, groundEffects: any}} deps
+ * @param {{state: AppState, weatherService: import('../weather.js').WeatherService, groundEffects: any, sharedLocation?: {latitude: number, longitude: number, name: string}|null}} deps
+ *   sharedLocation: a place from a shared link; shown without geolocating and never saved over the user's own.
  * @returns {WeatherFlow}
  */
-export function createWeatherFlow({ state, weatherService, groundEffects }) {
+export function createWeatherFlow({ state, weatherService, groundEffects, sharedLocation = null }) {
     const offlineStatus = document.getElementById('offline-status');
 
     /**
@@ -279,7 +280,15 @@ export function createWeatherFlow({ state, weatherService, groundEffects }) {
         setAdvancedTabAvailability(getAdvancedTabAvailability(null));
         weatherFetchInFlight = true;
         try {
-            const hadSavedLocation = loadPreferences(weatherService);
+            let hadSavedLocation = loadPreferences(weatherService);
+            if (sharedLocation) {
+                weatherService.setManualLocation(
+                    sharedLocation.latitude,
+                    sharedLocation.longitude,
+                    sharedLocation.name
+                );
+                hadSavedLocation = true;
+            }
             updateUnitButton(weatherService);
             // A saved place is known now; only a cold start is still "Detecting Location...".
             if (hadSavedLocation) showLocationNameInHeader();

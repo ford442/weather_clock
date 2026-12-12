@@ -12,9 +12,11 @@ The experiment is deliberately not a rendering layer. Three.js/WebGL/WebGPU, ast
 
 The generated ES module is loaded with `dynamic import()` only when an adopted kernel needs it or the experiment is forced. Backend selection is per kernel and can be inspected through `window.__NATIVE_BACKENDS__` or `window.aetherDebug.getPerformanceMetrics()`.
 
-- Default: use the adoption table below. All kernels currently resolve to JavaScript.
-- `?native=1`: instantiate WASM and force every experimental kernel.
-- `?native=0`: force every kernel to JavaScript.
+- Default (and the only production path): JavaScript. `src/native/native-runtime.js` is JS-only and carries no WASM loader.
+- `?nativeBenchmark=1`: dynamically import `src/native/browser-benchmark.js` (the `native-benchmark` chunk, which also holds `wasm-runtime.js`), instantiate WASM for every kernel, and expose `window.runNativeBenchmarks()`.
+- `native/benchmark.mjs` (Node) imports `src/native/wasm-runtime.js` directly.
+
+The old `?native=1` / `?native=0` boot switch is gone (see _Toolchain decision_ below).
 
 An import, SIMD, instantiation, or allocation failure falls back to the matching JavaScript implementation. The generated module uses fixed 16 MiB memory because Three.js `BufferAttribute` arrays can point directly into its heap. This removes per-frame JS-to-WASM copies; Three.js still uploads changed attributes to the GPU.
 
@@ -33,7 +35,7 @@ generate_forecast_primitives(output, capacity, width, height, cloud_cover,
                              wind_dir, time_ms)
 ```
 
-Particle mode `0` is snow, `1` is rain line-segment pairs, and `2` is dust. X wraps on the caller's zone (`min_x`/`max_x`) and Z wraps on `SCENE_LAYOUT.volume` (`min_z`/`max_z`), so wind cannot walk particles out of the scene (#151). Any change to this signature or the wrap is a paired change to `stepParticlesJS`, `weather_native.cpp`, and the committed `native/dist/*`; `src/tests/nativeKernels.test.js` holds the two backends together. Forecast output uses six floats per primitive: kind plus five shape parameters. JavaScript callers should use `src/native/native-runtime.js`, not the raw exports.
+Particle mode `0` is snow, `1` is rain line-segment pairs, and `2` is dust. X wraps on the caller's zone (`min_x`/`max_x`) and Z wraps on `SCENE_LAYOUT.volume` (`min_z`/`max_z`), so wind cannot walk particles out of the scene (#151). Any change to this signature or the wrap is a paired change to `stepParticlesJS`, `weather_native.cpp`, and the committed `native/dist/*`; `src/tests/nativeKernels.test.js` holds the two backends together. Forecast output uses six floats per primitive: kind plus five shape parameters. JavaScript callers use `src/native/native-runtime.js` (JS); only the benchmarks use `src/native/wasm-runtime.js` and the raw exports.
 
 ## Build and verification
 
@@ -63,7 +65,7 @@ Measured 2026-07-18 with Headless Chrome 147, Emscripten 6.0.2, low quality, and
 | Forecast primitive layout, 1,000 calls    | 0.50x, 0.91x, 1.71x |  0.91x | No      |
 | Ten-card Canvas redraw                    | 1.80x, 2.00x, 1.75x |  1.80x | No      |
 
-No workload cleared the gate in all three sessions. Production therefore keeps the JavaScript kernels first-class and does not instantiate WASM by default. The complete experiment remains available through `?native=1` for future browser, compiler, or workload reevaluation.
+No workload cleared the gate in all three sessions. Production therefore keeps the JavaScript kernels first-class and does not instantiate WASM by default. The complete experiment remains available through the benchmarks (`?nativeBenchmark=1`, `npm run benchmark:wasm`) for future browser, compiler, or workload reevaluation.
 
 ## Language strategy
 
@@ -74,3 +76,24 @@ The app has three layers with hard walls:
 3. **C++17/WASM** — optional, only the three existing kernels, and only adopted if they clear the 2× gate after a real SIMD rewrite. No astronomy, sky, SGP4, JSON, or DOM code.
 
 JS stays the source of truth: `js-kernels.js` and `weather_native.cpp` are kept in lockstep, `nativeKernels.test.js` compares them, and any kernel change updates both plus the committed artifacts. `NATIVE_ADOPTION` stays false and no fourth kernel is added.
+
+## Toolchain decision (2026-12)
+
+#152 froze JS as the source of truth, but the boot graph still carried the WASM loader: `bootstrap.js` awaited `initializeNativeRuntime()`, and the four effect systems imported `native-runtime.js`, whose WASM half (`createWasmRuntime`, `NATIVE_ADOPTION`, the dynamic `import('native/dist/weather-native.mjs')`) was bundled into the `app` chunk even though it never ran.
+
+Of the two options — delete the runtime path and `native/dist`, or restrict it to the benchmarks — we **restricted it to the benchmarks**:
+
+- `src/native/native-runtime.js` is now the JS runtime only (`createJSRuntime`, `getNativeRuntime`, `setNativeRuntime`). The effect systems keep the same façade, so no call site changed.
+- `src/native/wasm-runtime.js` holds the WASM runtime, `NATIVE_ADOPTION`, and the loader. It is imported only by `native/benchmark.mjs` and by `browser-benchmark.js` (lazy, `?nativeBenchmark=1`), and `vite.config.js` places it in the `native-benchmark` chunk.
+- `native/dist` stays committed, because the benchmarks and `nativeKernels.test.js` (which keeps the C++ and JS kernels in lockstep) need it without Emscripten. It is not in the Workbox precache.
+- `scripts/check-bundle-size.mjs` fails CI if the `app` chunk contains the WASM loader or imports the `native-benchmark` chunk; `nativeKernels.test.js` asserts `native-runtime.js` has no dynamic import.
+
+Effect on the boot chunk (`app`, `npm run check:bundle-size`, same machine):
+
+| Build                                                  |     `app` |
+| ------------------------------------------------------ | --------: |
+| Before (main)                                          | 391.00 kB |
+| WASM runtime moved to `native-benchmark`               | 389.21 kB |
+| Final, with the share/proxy work and a lazy time-lapse | 390.11 kB |
+
+Deleting the path outright would save nothing further on the boot graph; keeping it costs only the committed `native/dist` (~22 kB, never fetched by users) and keeps the benchmark reproducible if a real SIMD rewrite is ever attempted.

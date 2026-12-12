@@ -15,10 +15,11 @@
 
 import snapshot from './data/satellite-snapshot.json';
 import { mergeSatelliteCatalogs, parseSatelliteCatalog } from './satellites.js';
+import { DATA_FEEDS, dataFeedUrls } from '../net/dataProxy.js';
 
 export const SATELLITE_CATALOG_CONFIG = Object.freeze({
     /** Celestrak's ~150 brightest objects, as CCSDS OMM JSON. */
-    liveUrl: 'https://celestrak.org/NORAD/elements/gp.php?GROUP=visual&FORMAT=json',
+    liveUrl: DATA_FEEDS['celestrak-visual'].direct,
     timeoutMs: 8000,
     /** Re-pull at most this often per session; matches the service-worker TTL. */
     refreshMs: 6 * 60 * 60 * 1000
@@ -50,34 +51,41 @@ export function getSnapshotCatalog() {
 }
 
 /**
- * Lay a live Celestrak pull over the snapshot. Resolves to the snapshot alone
- * on any failure — CORS, offline, timeout, or a malformed body — and never
- * throws, because the layer must keep drawing either way.
+ * Lay a live Celestrak pull over the snapshot: the same-origin proxy first
+ * (when one is configured), then Celestrak directly. Resolves to the snapshot
+ * alone when every source fails — CORS, offline, timeout, or a malformed
+ * body — and never throws, because the layer must keep drawing either way.
  *
- * @param {{fetchImpl?: typeof fetch, url?: string, timeoutMs?: number}} [options]
+ * @param {{fetchImpl?: typeof fetch, url?: string, urls?: string[], timeoutMs?: number}} [options]
  * @returns {Promise<SatelliteCatalog>}
  */
 export async function loadLiveCatalog({
     fetchImpl = globalThis.fetch,
-    url = SATELLITE_CATALOG_CONFIG.liveUrl,
+    url,
+    urls = url ? [url] : dataFeedUrls('celestrak-visual'),
     timeoutMs = SATELLITE_CATALOG_CONFIG.timeoutMs
 } = {}) {
     const base = getSnapshotCatalog();
     if (typeof fetchImpl !== 'function') return base;
 
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-    try {
-        const response = await fetchImpl(url, controller ? { signal: controller.signal } : undefined);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const live = parseSatelliteCatalog(await response.json());
-        if (!live.length) throw new Error('empty catalog');
-        const satellites = mergeSatelliteCatalogs(base.satellites, live);
-        return { satellites, source: 'live', newestEpochMs: newestEpoch(satellites) };
-    } catch (error) {
-        console.warn('Satellite elements: live refresh failed, using the bundled snapshot.', error);
-        return base;
-    } finally {
-        if (timer) clearTimeout(timer);
+    /** @type {unknown} */
+    let lastError = null;
+    for (const source of urls) {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+        try {
+            const response = await fetchImpl(source, controller ? { signal: controller.signal } : undefined);
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const live = parseSatelliteCatalog(await response.json());
+            if (!live.length) throw new Error('empty catalog');
+            const satellites = mergeSatelliteCatalogs(base.satellites, live);
+            return { satellites, source: 'live', newestEpochMs: newestEpoch(satellites) };
+        } catch (error) {
+            lastError = error;
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
     }
+    console.warn('Satellite elements: live refresh failed, using the bundled snapshot.', lastError);
+    return base;
 }

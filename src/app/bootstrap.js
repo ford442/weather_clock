@@ -14,7 +14,7 @@ import {
 } from '../scene-objects.js';
 import { initMoonWebGPU } from '../moonPhase.js';
 import { AtmosphereController } from '../atmosphere.js';
-import { getRequestedNativeKernels, initializeNativeRuntime } from '../native/native-runtime.js';
+import { getNativeRuntime } from '../native/native-runtime.js';
 
 /**
  * Create the renderer, the native kernel runtime, the lights, and every scene
@@ -26,15 +26,16 @@ export async function createScene3d() {
     // Rendering — async because WebGPU path requires async init
     const { scene, camera, renderer, pipeline, clock, controls, isWebGPU } = await setupRendering();
 
-    // Experimental SIMD kernels are opt-in until the benchmark clears the 2x gate.
-    // A failed import/instantiation leaves the JS paths active.
-    const nativeRuntime = await initializeNativeRuntime({ kernels: getRequestedNativeKernels(window.location.search) });
-    window.__NATIVE_BACKEND__ = nativeRuntime.backend;
-    window.__NATIVE_BACKENDS__ = nativeRuntime.backends;
+    // JS kernels are the source of truth (#152). The WASM loader is reachable
+    // only from the benchmark (`?nativeBenchmark=1`), never on the boot graph.
+    let nativeRuntime = getNativeRuntime();
     if (new URLSearchParams(window.location.search).get('nativeBenchmark') === '1') {
-        const { runBrowserNativeBenchmarks } = await import('../native/browser-benchmark.js');
+        const { installBenchmarkRuntime, runBrowserNativeBenchmarks } = await import('../native/browser-benchmark.js');
+        nativeRuntime = await installBenchmarkRuntime();
         window.runNativeBenchmarks = runBrowserNativeBenchmarks;
     }
+    window.__NATIVE_BACKEND__ = nativeRuntime.backend;
+    window.__NATIVE_BACKENDS__ = nativeRuntime.backends;
 
     // Expose WebGPU status for debug / material factories
     window.__IS_WEBGPU__ = isWebGPU;

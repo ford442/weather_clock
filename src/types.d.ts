@@ -366,6 +366,8 @@ interface AppState {
     isDebugMode: boolean;
     timeSpeed: number;
     reducedMotion: boolean;
+    /** A shared moment holds simulationTime still until the user moves time again. */
+    isTimeFrozen?: boolean;
 }
 
 interface RendererInfo {

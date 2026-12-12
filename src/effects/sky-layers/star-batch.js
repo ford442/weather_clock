@@ -34,9 +34,10 @@ export function setStarUniforms(material, time, opacity, radius) {
  * @param {THREE.BufferGeometry} geometry
  * @param {import('../../webgpu/materials/StarFieldMaterial.js').StarFieldNodeModules} modules
  * @param {number} radius
+ * @param {{twinkle?: boolean}} [options]
  * @returns {{drawable: THREE.Sprite, material: import('three/webgpu').PointsNodeMaterial}}
  */
-export function createSizedSprites(geometry, modules, radius) {
+export function createSizedSprites(geometry, modules, radius, { twinkle = true } = {}) {
     /** @param {string} name */
     const instanced = (name) => {
         const current = geometry.getAttribute(name);
@@ -48,12 +49,14 @@ export function createSizedSprites(geometry, modules, radius) {
         return next;
     };
     const material = buildStarFieldMaterialWebGPU(modules, {
-        instanced: { position: instanced('position'), size: instanced('size'), color: instanced('aColor') }
+        instanced: { position: instanced('position'), size: instanced('size'), color: instanced('aColor') },
+        twinkle
     });
     material.userData.starUniforms.uHorizonRadius.value = radius;
 
     const drawable = new THREE.Sprite(/** @type {any} */ (material));
-    drawable.count = geometry.getAttribute('position').count;
+    const range = geometry.drawRange.count;
+    drawable.count = Number.isFinite(range) ? range : geometry.getAttribute('position').count;
     drawable.renderOrder = -1;
     // The sprite object sits at the sky's origin; its instances are 2000 units out.
     drawable.frustumCulled = false;

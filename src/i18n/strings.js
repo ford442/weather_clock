@@ -38,6 +38,10 @@
  * @property {string} photoSaved
  * @property {string} photoShared
  * @property {string} photoCaptureFailed
+ * @property {string} momentLinkCopied
+ * @property {string} momentLinkShared
+ * @property {string} momentLinkFailed
+ * @property {string} viewingSharedMoment
  * @property {string} timelapseDisabledReducedMotion
  * @property {string} videoRecordingUnsupported
  * @property {string} noWebmCodec
@@ -104,6 +108,10 @@ const STRINGS = {
         photoSaved: 'Photo saved.',
         photoShared: 'Photo shared.',
         photoCaptureFailed: 'Photo capture failed. Try again.',
+        momentLinkCopied: 'Link to this moment copied.',
+        momentLinkShared: 'Link to this moment shared.',
+        momentLinkFailed: 'Could not share this moment.',
+        viewingSharedMoment: 'Viewing a shared moment. Time is paused.',
         timelapseDisabledReducedMotion: 'Time-lapse export is disabled while reduced motion is enabled.',
         videoRecordingUnsupported: 'Video recording is not supported in this browser.',
         noWebmCodec: 'No supported WebM codec found for time-lapse export.',
@@ -173,6 +181,10 @@ const STRINGS = {
         photoSaved: 'Foto guardada.',
         photoShared: 'Foto compartida.',
         photoCaptureFailed: 'No se pudo capturar la foto. Inténtalo de nuevo.',
+        momentLinkCopied: 'Enlace a este momento copiado.',
+        momentLinkShared: 'Enlace a este momento compartido.',
+        momentLinkFailed: 'No se pudo compartir este momento.',
+        viewingSharedMoment: 'Viendo un momento compartido. El tiempo está en pausa.',
         timelapseDisabledReducedMotion:
             'La exportación de lapso de tiempo está desactivada porque el movimiento reducido está activo.',
         videoRecordingUnsupported: 'La grabación de vídeo no es compatible con este navegador.',

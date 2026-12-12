@@ -5,7 +5,7 @@ import {
     generateForecastPrimitivesJS,
     stepParticlesJS
 } from '../src/native/js-kernels.js';
-import { initializeNativeRuntime } from '../src/native/native-runtime.js';
+import { initializeNativeRuntime } from '../src/native/wasm-runtime.js';
 
 function measure(iterations, callback, samples = 7) {
     for (let i = 0; i < Math.min(10, iterations); i++) callback();

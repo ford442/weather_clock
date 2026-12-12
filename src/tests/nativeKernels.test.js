@@ -7,15 +7,21 @@ import {
     generateForecastPrimitivesJS,
     stepParticlesJS
 } from '../native/js-kernels.js';
-import {
-    getRequestedNativeKernels,
-    initializeNativeRuntime,
-    resetNativeRuntimeForTests
-} from '../native/native-runtime.js';
+import { getNativeRuntime, resetNativeRuntimeForTests } from '../native/native-runtime.js';
+import { getRequestedNativeKernels, initializeNativeRuntime } from '../native/wasm-runtime.js';
 
 afterEach(() => {
     resetNativeRuntimeForTests();
     vi.restoreAllMocks();
+});
+
+describe('native runtime boot graph', () => {
+    it('the boot runtime is JavaScript and carries no WASM loader', async () => {
+        expect(getNativeRuntime().backend).toBe('js');
+        const { readFileSync } = await import('node:fs');
+        const source = readFileSync(new URL('../native/native-runtime.js', import.meta.url), 'utf8');
+        expect(source).not.toMatch(/import\s*\(|from '[^']*(weather-native|wasm-runtime)/);
+    });
 });
 
 describe('native kernel JavaScript contracts', () => {
