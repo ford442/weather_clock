@@ -166,18 +166,17 @@ describe('Star field WebGPU draw path', () => {
         field.dispose();
     });
 
-    it('leaves the satellite layer on steady 1-pixel points', async () => {
+    it('draws the satellite layer as sized sprites, like the catalog', async () => {
         const scene = new THREE.Scene();
         const field = new StarField(scene, { faintStarCount: 64, liveSatelliteElements: false });
         await field.initWebGPU();
         await field.setSatellitesVisible(true);
 
         const layer = /** @type {import('../effects/satellite-layer.js').SatelliteLayer} */ (field.satellites);
-        expect(layer.points).toBeInstanceOf(THREE.Points);
+        expect(layer.points).toBeInstanceOf(THREE.Sprite);
         expect(layer.material.isPointsNodeMaterial).toBe(true);
-        expect(layer.material.sizeNode).toBeNull();
-        expect(layer.material.userData.sizedSprites).toBe(false);
-        // The catalog sprites are still the only sized batch.
+        expect(layer.material.sizeNode).not.toBeNull();
+        expect(layer.material.userData.sizedSprites).toBe(true);
         expect(field.catalogStars).toBeInstanceOf(THREE.Sprite);
         field.dispose();
     });

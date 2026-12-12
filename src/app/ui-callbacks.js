@@ -124,6 +124,7 @@ export function createUICallbacks({ state, weatherService, weatherFlow, skyPrefs
                 return;
             }
             state.isTimeWarping = !state.isTimeWarping;
+            state.isTimeFrozen = false;
             document.body.classList.toggle('time-warping', state.isTimeWarping);
         },
 
@@ -131,6 +132,7 @@ export function createUICallbacks({ state, weatherService, weatherFlow, skyPrefs
             const startOfDay = new Date(state.simulationTime);
             startOfDay.setHours(0, 0, 0, 0);
             state.simulationTime = new Date(startOfDay.getTime() + dayFraction * 86400000);
+            state.isTimeFrozen = false;
         },
 
         onCycleSpeed: () => {

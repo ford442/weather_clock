@@ -1,0 +1,10 @@
+# Deploy with `npx wrangler deploy` from this folder (or via deploy.py --proxy).
+# Mount it on the Pages origin with a route such as  example.com/sky-proxy/*
+# and build the app with VITE_DATA_PROXY_URL=/sky-proxy.
+name = "weather-clock-sky-proxy"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# Comma-separated origins allowed to read the relay; empty allows any.
+ALLOWED_ORIGINS = ""

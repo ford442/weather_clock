@@ -11,8 +11,9 @@
 // offline, the curtain is hidden rather than drawn from a stale index.
 
 import { fetchJSON } from '../net/openMeteoClient.js';
+import { DATA_FEEDS, dataFeedUrls } from '../net/dataProxy.js';
 
-export const KP_ENDPOINT = 'https://services.swpc.noaa.gov/json/planetary_k_index_1m.json';
+export const KP_ENDPOINT = DATA_FEEDS['swpc-kp'].direct;
 
 export const AURORA_CONFIG = Object.freeze({
     /**
@@ -132,16 +133,25 @@ export function kpSampleApplies(sample, date) {
  * One fetch of the latest Kp. Never rejects: any failure (offline, timeout,
  * HTTP error, CORS, malformed body) resolves to null, which hides the curtain.
  * Shares the Open-Meteo client's timeout/abort handling.
- * @param {{fetchJSONImpl?: (url: string, options?: {timeoutMs?: number, signal?: AbortSignal}) => Promise<unknown>, signal?: AbortSignal}} [options]
+ * Tries the same-origin proxy first when one is configured, then SWPC.
+ * @param {{fetchJSONImpl?: (url: string, options?: {timeoutMs?: number, signal?: AbortSignal}) => Promise<unknown>, signal?: AbortSignal, urls?: string[]}} [options]
  * @returns {Promise<KpSample|null>}
  */
-export async function fetchLatestKp({ fetchJSONImpl = fetchJSON, signal } = {}) {
-    try {
-        return parseKpPayload(await fetchJSONImpl(KP_ENDPOINT, { timeoutMs: AURORA_CONFIG.timeoutMs, signal }));
-    } catch (error) {
-        console.warn('Aurora: Kp unavailable', /** @type {Error} */ (error)?.message ?? error);
-        return null;
+export async function fetchLatestKp({ fetchJSONImpl = fetchJSON, signal, urls = dataFeedUrls('swpc-kp') } = {}) {
+    /** @type {unknown} */
+    let lastError = null;
+    for (const url of urls) {
+        if (signal?.aborted) break;
+        try {
+            const sample = parseKpPayload(await fetchJSONImpl(url, { timeoutMs: AURORA_CONFIG.timeoutMs, signal }));
+            if (sample) return sample;
+            lastError = new Error('no Kp sample');
+        } catch (error) {
+            lastError = error;
+        }
     }
+    console.warn('Aurora: Kp unavailable', /** @type {Error} */ (lastError)?.message ?? lastError);
+    return null;
 }
 
 /**

@@ -207,7 +207,11 @@ export class AnimationController {
         }
 
         // ── Advance simulation time ──
-        const timeScale = state.isTimeWarping ? state.timeSpeed : ANIMATION_CONFIG.realTimeScale;
+        const timeScale = state.isTimeFrozen
+            ? 0
+            : state.isTimeWarping
+              ? state.timeSpeed
+              : ANIMATION_CONFIG.realTimeScale;
         state.simulationTime = new Date(state.simulationTime.getTime() + delta * 1000 * timeScale);
 
         const shouldUpdateReducedMotionEffects = !state.reducedMotion || this._shouldUpdateReducedMotionEffects(delta);

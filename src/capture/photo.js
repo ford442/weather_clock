@@ -39,21 +39,44 @@ function formatTimestamp(date) {
  * @param {any} deps.state shared application state (uses simulationTime)
  * @param {(message: string, type?: string, durationMs?: number) => void} [deps.showToast]
  * @param {(date: Date) => Promise<void>} [deps.syncEphemeris] exact sky ephemeris before the frame renders
+ * @param {() => string} [deps.getShareUrl] link to this moment, offered alongside the photo
  */
 export async function capturePhoto({
     renderer,
     pipeline,
     state,
     showToast = () => {},
-    syncEphemeris = async () => {}
+    syncEphemeris = async () => {},
+    getShareUrl
 }) {
+    document.body.classList.add('capture-mode');
+    try {
+        const pngBlob = await renderPhotoBlob({ renderer, pipeline, state, syncEphemeris });
+        const filename = `${CAPTURE_CONFIG.filenamePrefix}-${formatTimestamp(state.simulationTime)}.png`;
+        const result = await shareOrDownload(pngBlob, filename, { url: getShareUrl?.() });
+        if (result === 'downloaded') showToast(t('photoSaved'), 'success', 2500);
+        else if (result === 'shared') showToast(t('photoShared'), 'success', 2500);
+    } catch (error) {
+        console.error('Photo capture failed:', error);
+        showToast(t('photoCaptureFailed'), 'error');
+    } finally {
+        document.body.classList.remove('capture-mode');
+    }
+}
+
+/**
+ * Render the share card (scene at export resolution + caption strip) and
+ * return it as a PNG blob, restoring the live resolution afterwards. The
+ * pure half of {@link capturePhoto}; the e2e "shared link reproduces the
+ * frame" check hashes its output.
+ * @param {{renderer: any, pipeline: any, state: any, syncEphemeris?: (date: Date) => Promise<void>}} deps
+ * @returns {Promise<Blob>}
+ */
+export async function renderPhotoBlob({ renderer, pipeline, state, syncEphemeris = async () => {} }) {
     const canvas = renderer.domElement;
     const previousRatio = renderer.getPixelRatio();
     const exportRatio = computeExportPixelRatio(previousRatio);
 
-    // Cosmetic only — the GL canvas never contains DOM, but the brief clean
-    // view doubles as a capture preview flash.
-    document.body.classList.add('capture-mode');
     try {
         await syncEphemeris(state.simulationTime);
         renderer.setPixelRatio(exportRatio);
@@ -72,22 +95,15 @@ export async function capturePhoto({
         const composed = compositeCaption(bitmap, lines, exportRatio);
         bitmap.close?.();
 
+        /** @type {Blob|null} */
         const pngBlob = await new Promise((resolve) => composed.toBlob(resolve, 'image/png'));
         if (!pngBlob) throw new Error('composited canvas.toBlob returned null');
-
-        const filename = `${CAPTURE_CONFIG.filenamePrefix}-${formatTimestamp(state.simulationTime)}.png`;
-        const result = await shareOrDownload(pngBlob, filename);
-        if (result === 'downloaded') showToast(t('photoSaved'), 'success', 2500);
-        else if (result === 'shared') showToast(t('photoShared'), 'success', 2500);
-    } catch (error) {
-        console.error('Photo capture failed:', error);
-        showToast(t('photoCaptureFailed'), 'error');
+        return pngBlob;
     } finally {
         renderer.setPixelRatio(previousRatio);
         renderer.setSize(window.innerWidth, window.innerHeight);
         pipeline.setPixelRatio?.(previousRatio);
         pipeline.setSize(window.innerWidth, window.innerHeight);
         pipeline.render(); // repaint immediately so the resize clear is never visible
-        document.body.classList.remove('capture-mode');
     }
 }

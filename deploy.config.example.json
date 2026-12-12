@@ -3,5 +3,6 @@
     "token": "replace-with-a-newly-rotated-token",
     "project_name": "weather-clock",
     "build_dir": "dist",
-    "target_folder": "weather-clock"
+    "target_folder": "weather-clock",
+    "data_proxy_url": "/sky-proxy"
 }

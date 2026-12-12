@@ -40,7 +40,7 @@ function readLevel(key, count, fallback) {
 /**
  * The persisted night-sky toggles (`C`, `Z`, `S`) and their effect on the sky.
  * @param {{setSkyLayers?: (layers: object) => any}} weatherEffects
- * @returns {{applySaved: () => void, cycleNightSky: () => void, cycleZodiac: () => void, toggleSatellites: () => void}}
+ * @returns {{applySaved: () => void, applyShared: (layers: {nightSky: number, zodiac: number, satellites: boolean}) => void, getLevels: () => {nightSky: number, zodiac: number, satellites: boolean}, cycleNightSky: () => void, cycleZodiac: () => void, toggleSatellites: () => void}}
  */
 export function createSkyPreferences(weatherEffects) {
     // Stars and planets always render; the constellation scaffolding is opt-in
@@ -72,6 +72,18 @@ export function createSkyPreferences(weatherEffects) {
             applyNightSkyLevel();
             applyZodiacLevel();
             if (satellitesOn) applySatellites();
+        },
+        /** Show a shared link's layers for this visit, without saving them. */
+        applyShared(layers) {
+            nightSkyLevel = Math.min(NIGHT_SKY_LEVELS.length - 1, Math.max(0, layers.nightSky | 0));
+            zodiacLevel = Math.min(ZODIAC_LEVELS.length - 1, Math.max(0, layers.zodiac | 0));
+            satellitesOn = !!layers.satellites;
+            applyNightSkyLevel();
+            applyZodiacLevel();
+            applySatellites();
+        },
+        getLevels() {
+            return { nightSky: nightSkyLevel, zodiac: zodiacLevel, satellites: satellitesOn };
         },
         cycleNightSky() {
             nightSkyLevel = (nightSkyLevel + 1) % NIGHT_SKY_LEVELS.length;

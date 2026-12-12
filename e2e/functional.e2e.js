@@ -427,3 +427,75 @@ test.describe('ephemeris worker', () => {
         expect(errors).toEqual([]);
     });
 });
+
+test.describe('shared moment', () => {
+    test.beforeEach(async ({ page }) => {
+        await mockExternalAPIs(page);
+    });
+
+    /**
+     * Render the photo card and reduce it to a 16×16 luma hash: 256 grey
+     * levels, so two renders of the same moment agree despite the live loop's
+     * particle and twinkle noise, while a different moment (a brighter sky)
+     * does not. Compared by mean absolute difference, in 0–255 grey levels.
+     */
+    const photoHash = (page) =>
+        page.evaluate(async () => {
+            const blob = await window.aetherDebug.renderPhoto();
+            const bitmap = await createImageBitmap(blob);
+            const canvas = document.createElement('canvas');
+            canvas.width = 16;
+            canvas.height = 16;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(bitmap, 0, 0, 16, 16);
+            const { data } = ctx.getImageData(0, 0, 16, 16);
+            const grey = [];
+            for (let i = 0; i < data.length; i += 4) grey.push(data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+            return grey.map(Math.round);
+        });
+    const distance = (a, b) => a.reduce((sum, g, i) => sum + Math.abs(g - b[i]), 0) / a.length;
+
+    test('a shared link reopens the same place, instant, layers and frame', async ({ page, browser }) => {
+        await launchApp(page);
+        await page.evaluate(() => window.setDebugTime(4)); // 23:00 in New York (tests run in UTC)
+        await page.keyboard.press('z'); // zodiac: tropical
+        await page.waitForTimeout(1500);
+
+        const shareUrl = await page.evaluate(() => window.aetherDebug.getShareUrl());
+        expect(shareUrl).toMatch(/#sky=1;40\.71,-74\.01;\d+;\d\.1\.0;clock$/);
+        const sharedTime = Number(shareUrl.split(';')[2]);
+        const original = await photoHash(page);
+
+        const second = await browser.newPage();
+        await mockExternalAPIs(second);
+        await second.goto(shareUrl.slice(shareUrl.indexOf('/', 'https://'.length)));
+        await second.waitForFunction(() => typeof window.aetherDebug?.renderPhoto === 'function', null, {
+            timeout: 90_000
+        });
+        await expect(second.locator('body')).toHaveAttribute('data-weather-state', 'ready', { timeout: 30_000 });
+        await second.waitForTimeout(1500);
+
+        const restored = await second.evaluate(() => ({
+            time: window.aetherDebug.getSimulationTime().getTime(),
+            location: window.aetherDebug.getLocation(),
+            zodiac: window.aetherDebug.getNightSkyState?.().zodiac ?? null
+        }));
+        // Time is held at the shared instant.
+        expect(restored.time).toBe(sharedTime);
+        expect(restored.location).toMatchObject({ latitude: 40.71, longitude: -74.01 });
+
+        const reproduced = await photoHash(second);
+        const same = distance(original, reproduced);
+        console.log(`shared-moment luma distance: same=${same.toFixed(2)}`);
+        expect(same).toBeLessThan(4);
+
+        // A different moment must not hash the same (the check has teeth).
+        await second.evaluate(() => window.setDebugTime(17)); // midday in New York
+        await second.waitForTimeout(7000); // lighting eases over ~5 s
+        const noon = await photoHash(second);
+        const other = distance(original, noon);
+        console.log(`shared-moment luma distance: other=${other.toFixed(2)}`);
+        expect(other).toBeGreaterThan(4 * Math.max(1, same));
+        await second.close();
+    });
+});

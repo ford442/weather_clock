@@ -39,6 +39,7 @@ import { createQualityChanger } from './app/quality.js';
 import { createUICallbacks } from './app/ui-callbacks.js';
 import { setupKiosk } from './app/kiosk.js';
 import { wireDebugAPI } from './app/debug-wiring.js';
+import { buildShareUrl, decodeSkyState, sharedPlaceName } from './app/share-state.js';
 
 /** @type {AppState} */
 const state = {
@@ -47,8 +48,16 @@ const state = {
     isTimeWarping: false,
     isDebugMode: false,
     timeSpeed: 60,
-    reducedMotion: false
+    reducedMotion: false,
+    isTimeFrozen: false
 };
+
+// A shared link (#sky=…) reopens one moment: place, instant, layers, mode.
+const sharedMoment = decodeSkyState(window.location.hash);
+if (sharedMoment) {
+    state.simulationTime = new Date(sharedMoment.time);
+    state.isTimeFrozen = true;
+}
 
 async function bootstrap() {
     const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -65,7 +74,16 @@ async function bootstrap() {
     const changeQuality = createQualityChanger({ animationController, scene3d, clock, stats });
     animationController.setQualityChangeHandler(changeQuality);
 
-    const weatherFlow = createWeatherFlow({ state, weatherService, groundEffects });
+    const weatherFlow = createWeatherFlow({
+        state,
+        weatherService,
+        groundEffects,
+        sharedLocation: sharedMoment && {
+            latitude: sharedMoment.latitude,
+            longitude: sharedMoment.longitude,
+            name: sharedPlaceName(sharedMoment.latitude, sharedMoment.longitude)
+        }
+    });
 
     // A mode (Timeline/Forecast) whose data could not load rolled back to where
     // the user was; ModeController dispatches this instead of rejecting.
@@ -107,6 +125,10 @@ async function bootstrap() {
     reducedMotionQuery.addEventListener('change', (event) => applyReducedMotionPreference(event.matches));
 
     skyPrefs.applySaved();
+    if (sharedMoment) {
+        skyPrefs.applyShared(sharedMoment.layers);
+        showToast(t('viewingSharedMoment'), 'info', 4000);
+    }
 
     const callbacks = createUICallbacks({ state, weatherService, weatherFlow, skyPrefs, changeQuality });
     setupEventListeners(callbacks, modeController);
@@ -116,7 +138,19 @@ async function bootstrap() {
 
     // Photo mode + time-lapse export (buttons wire themselves; shortcuts
     // go through the shared callbacks object).
-    capture = setupCapture({ state, renderer, pipeline, animationController, modeController, showToast });
+    const getShareUrl = () =>
+        buildShareUrl({
+            latitude: weatherService.latitude ?? 0,
+            longitude: weatherService.longitude ?? 0,
+            time: state.simulationTime.getTime(),
+            layers: skyPrefs.getLevels(),
+            mode: /** @type {import('./app/share-state.js').ShareMode} */ (modeController?.currentMode ?? 'clock')
+        });
+    capture = setupCapture({ state, renderer, pipeline, animationController, modeController, showToast, getShareUrl });
+    if (window.aetherDebug) {
+        window.aetherDebug.getShareUrl = getShareUrl;
+        window.aetherDebug.renderPhoto = capture.renderPhoto;
+    }
     callbacks.onCapturePhoto = capture.capturePhoto;
     callbacks.onToggleTimelapse = capture.toggleTimelapse;
     capture.setReducedMotion(state.reducedMotion);
@@ -134,6 +168,7 @@ async function bootstrap() {
     startAuroraFeed(weatherEffects);
 
     await weatherFlow.fetchAndDisplayWeather();
+    if (sharedMoment && sharedMoment.mode !== 'clock') await modeController.switchMode(sharedMoment.mode);
     weatherFlow.startRefreshTimer();
 }
 

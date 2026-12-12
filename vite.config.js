@@ -7,7 +7,10 @@ const normalizeId = (id) => id.replaceAll('\\', '/');
 function manualChunks(id) {
     const normalizedId = normalizeId(id);
 
-    if (normalizedId.endsWith('/src/native/browser-benchmark.js')) {
+    if (
+        normalizedId.endsWith('/src/native/browser-benchmark.js') ||
+        normalizedId.endsWith('/src/native/wasm-runtime.js')
+    ) {
         return 'native-benchmark';
     }
 
@@ -59,6 +62,11 @@ function manualChunks(id) {
 
     if (normalizedId.includes('/src/forecast/') || normalizedId.endsWith('/src/dailyScene.js')) {
         return 'forecast';
+    }
+
+    // Time-lapse export (MediaRecorder sweep) loads on the first `L`.
+    if (normalizedId.endsWith('/src/capture/timelapse.js')) {
+        return 'timelapse';
     }
 
     if (normalizedId.includes('/src/')) {
@@ -187,6 +195,15 @@ export default defineConfig({
                                 maxEntries: 4,
                                 maxAgeSeconds: 60 * 60 * 6 // 6 hours
                             }
+                        }
+                    },
+                    {
+                        // The same-origin sky proxy's Celestrak route (proxy/).
+                        urlPattern: ({ url }) => /\/celestrak\/visual$/.test(url.pathname),
+                        handler: 'CacheFirst',
+                        options: {
+                            cacheName: 'celestrak-gp-proxy',
+                            expiration: { maxEntries: 2, maxAgeSeconds: 60 * 60 * 6 }
                         }
                     },
                     {
