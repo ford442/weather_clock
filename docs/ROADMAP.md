@@ -12,7 +12,7 @@ The 150–155, 168–172, and 180–185 batches are closed and on `main`, and #1
 ## P1 — Engine
 
 - [#193 — WebGPU parity: TSL moon/eclipse, single-source sky materials, unified precipitation, OffscreenCanvas render worker](https://github.com/ford442/weather_clock/issues/193).
-- [#194 — Volumetric layered clouds from Open-Meteo low/mid/high cover and upper-level winds](https://github.com/ford442/weather_clock/issues/194).
+- [#194 — Volumetric layered clouds from Open-Meteo low/mid/high cover and upper-level winds](https://github.com/ford442/weather_clock/issues/194). Landed: the layered data, the raymarched volume on both backends with the billboard fallback, cloud shadows, and the timeline/forecast strata. Still to measure: the medium tier's ≤ 4 ms GPU time on real hardware. SwiftShader cannot time it.
 
 ## P2 — Content bets
 

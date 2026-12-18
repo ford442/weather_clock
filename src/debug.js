@@ -13,9 +13,11 @@ import { getEphemerisClient } from './sky/ephemeris-client.js';
  * Generate debug weather timeline
  * @param {Date} simulationTime - Current simulation time
  * @param {number} weatherCode - Weather code to use (or -1 for dynamic)
+ * @param {Partial<WeatherSnapshot>} [overrides] - Merged into every hour, e.g. the
+ *     cloud layer split `{cloudCoverLow: 95, cloudCoverMid: 60, cloudCoverHigh: 10}`.
  * @returns {WeatherSnapshot[]} Timeline of debug weather data
  */
-export function generateDebugTimeline(simulationTime, weatherCode) {
+export function generateDebugTimeline(simulationTime, weatherCode, overrides = {}) {
     const timeline = [];
     const start = new Date(simulationTime);
     start.setMinutes(0, 0, 0);
@@ -50,7 +52,8 @@ export function generateDebugTimeline(simulationTime, weatherCode) {
             visibility: 10000,
             rain: isRain ? 10.0 : 0,
             showers: 0,
-            snowfall: isSnow ? 5.0 : 0
+            snowfall: isSnow ? 5.0 : 0,
+            ...overrides
         });
     }
 
@@ -90,12 +93,15 @@ export function setupDebugAPI(state, services, scene3d) {
     const { weatherService, astronomyService } = services;
     const { scene, sky, sundial, weatherEffects, sunLight, moonLight, ambientLight, ambienceEngine } = scene3d;
 
-    // Debug function: set weather code
-    window.setDebugWeather = (weatherCode) => {
+    // Debug function: set weather code (+ optional snapshot fields, e.g. the cloud layer split)
+    window.setDebugWeather = (
+        /** @type {number} */ weatherCode,
+        /** @type {Partial<WeatherSnapshot>} */ overrides = {}
+    ) => {
         console.log('Setting debug weather code:', weatherCode);
         state.isDebugMode = true;
 
-        const timeline = generateDebugTimeline(state.simulationTime, weatherCode);
+        const timeline = generateDebugTimeline(state.simulationTime, weatherCode, overrides);
         const mock = createDebugWeatherData(state.simulationTime, weatherCode, timeline);
 
         state.weatherData = /** @type {WeatherData} */ (mock);
@@ -244,6 +250,13 @@ export function setupDebugAPI(state, services, scene3d) {
         getAuroraState: () => weatherEffects.starField?.getAuroraState?.() ?? null,
         /** Tier, LUT backend/run counts, AOD, dust fraction, source (sun/moon), zenith transmittance. */
         getAtmosphereState: () => sky?.userData?.atmosphereController?.getState?.() ?? null,
+        /** Volumetric vs billboard clouds and why, the layer field per zone, winds aloft, light, GPU budget. */
+        getCloudState: () => weatherEffects.getCloudState?.() ?? null,
+        /** Pin the clouds: 'volumetric', 'billboard', or 'auto' (tier + GPU decide). Not persisted. */
+        setCloudMode: (/** @type {'auto'|'volumetric'|'billboard'} */ mode) => {
+            weatherEffects.cloudVolume?.setMode(mode);
+            return weatherEffects.cloudVolume?.whenReady();
+        },
         /** Force the sky's atmosphere tier ('low' analytic, 'medium' LUT, 'high' LUT + aerial) until the next quality change. */
         setAtmosphereTier: (/** @type {QualityTier} */ tier) => sky?.userData?.atmosphereController?.setQuality?.(tier),
         setLightPollution: (/** @type {number} */ amount) => weatherEffects.setSkyLayers?.({ lightPollution: amount }),

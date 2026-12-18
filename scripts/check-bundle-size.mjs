@@ -28,9 +28,9 @@ if (webgpuChunkKey && entryImports.has(webgpuChunkKey)) {
     throw new Error('The entry bundle statically imports the optional Three.js WebGPU chunk');
 }
 
-// The ?offscreen=1 render-worker prototype and the precipitation TSL executor
-// are opt-in too: neither may be part of the boot graph.
-for (const name of ['offscreen', 'weather-webgpu']) {
+// The ?offscreen=1 render-worker prototype, the precipitation TSL executor and
+// the volumetric cloud passes are opt-in too: none may be part of the boot graph.
+for (const name of ['offscreen', 'weather-webgpu', 'clouds-webgpu', 'clouds-webgl']) {
     const key = Object.entries(manifest).find(([, chunk]) => chunk.name === name)?.[0];
     if (key && (entryImports.has(key) || (appChunk.imports || []).includes(key))) {
         throw new Error(`The boot bundle statically imports the optional ${name} chunk`);

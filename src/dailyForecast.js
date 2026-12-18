@@ -6,6 +6,7 @@
  */
 
 import SunCalc from 'suncalc';
+import { meanCloudLayers } from './sky/cloud-layers.js';
 
 /**
  * Daily variables requested from Open-Meteo.
@@ -31,6 +32,9 @@ export const DAILY_HOURLY_PARAMS = [
     'temperature_2m',
     'weather_code',
     'cloud_cover',
+    'cloud_cover_low',
+    'cloud_cover_mid',
+    'cloud_cover_high',
     'visibility',
     'wind_speed_10m'
 ].join(',');
@@ -103,6 +107,9 @@ export function getDailyDescription(code) {
  * @typedef {Object} OpenMeteoHourlyBlock
  * @property {string[]} time
  * @property {(number|null)[]} [cloud_cover]
+ * @property {(number|null)[]} [cloud_cover_low]
+ * @property {(number|null)[]} [cloud_cover_mid]
+ * @property {(number|null)[]} [cloud_cover_high]
  * @property {(number|null)[]} [visibility]
  */
 
@@ -133,10 +140,11 @@ export function getDailyDescription(code) {
  */
 
 /**
- * Compute a daily mean cloud cover and visibility from hourly data for a given date.
+ * Compute a daily mean cloud cover and visibility from hourly data for a given date,
+ * plus the mean low / mid / high split (#194) when the response carries it.
  * @param {OpenMeteoHourlyBlock | null | undefined} hourly - Open-Meteo hourly response object
  * @param {string} dateStr - ISO date string YYYY-MM-DD
- * @returns {{cloudCover: number, visibility: number}}
+ * @returns {{cloudCover: number, visibility: number, cloudLayers: CloudLayerFractions|null}}
  */
 export function computeHourlyAggregates(hourly, dateStr) {
     let cloudSum = 0;
@@ -144,8 +152,11 @@ export function computeHourlyAggregates(hourly, dateStr) {
     let count = 0;
 
     if (!hourly || !Array.isArray(hourly.time)) {
-        return { cloudCover: 0, visibility: 10000 };
+        return { cloudCover: 0, visibility: 10000, cloudLayers: null };
     }
+
+    /** @type {Array<{cloudCoverLow?: number, cloudCoverMid?: number, cloudCoverHigh?: number}>} */
+    const layerRows = [];
 
     for (let i = 0; i < hourly.time.length; i++) {
         const timeStr = hourly.time[i];
@@ -153,6 +164,11 @@ export function computeHourlyAggregates(hourly, dateStr) {
 
         const cloud = hourly.cloud_cover?.[i];
         const vis = hourly.visibility?.[i];
+        layerRows.push({
+            cloudCoverLow: hourly.cloud_cover_low?.[i] ?? undefined,
+            cloudCoverMid: hourly.cloud_cover_mid?.[i] ?? undefined,
+            cloudCoverHigh: hourly.cloud_cover_high?.[i] ?? undefined
+        });
 
         if (cloud != null) {
             cloudSum += cloud;
@@ -163,13 +179,15 @@ export function computeHourlyAggregates(hourly, dateStr) {
         }
     }
 
+    const cloudLayers = meanCloudLayers(layerRows);
     if (count === 0) {
-        return { cloudCover: 0, visibility: 10000 };
+        return { cloudCover: 0, visibility: 10000, cloudLayers };
     }
 
     return {
         cloudCover: Math.round(cloudSum / count),
-        visibility: Math.round(visibilitySum / count) || 10000
+        visibility: Math.round(visibilitySum / count) || 10000,
+        cloudLayers
     };
 }
 
@@ -234,9 +252,13 @@ export function parseDailyForecast(apiResponse, options = {}) {
         const dateStr = daily.time[i];
         const code = daily.weather_code?.[i] ?? 0;
 
-        const { cloudCover, visibility } = hourly
+        const {
+            cloudCover,
+            visibility,
+            cloudLayers = null
+        } = hourly
             ? computeHourlyAggregates(hourly, dateStr)
-            : estimateCloudAndVisibility(code);
+            : { ...estimateCloudAndVisibility(code), cloudLayers: null };
 
         const tMax = daily.temperature_2m_max?.[i] ?? null;
         const tMin = daily.temperature_2m_min?.[i] ?? null;
@@ -264,6 +286,7 @@ export function parseDailyForecast(apiResponse, options = {}) {
             windSpeedMax,
             windDir: daily.wind_direction_10m_dominant?.[i] ?? 0,
             cloudCover,
+            cloudLayers,
             visibility,
             // Minimal hourly snapshot for 2D vignette renderers
             hourly: [
@@ -272,6 +295,13 @@ export function parseDailyForecast(apiResponse, options = {}) {
                     temp: tMax != null && tMin != null ? (tMax + tMin) / 2 : null,
                     weatherCode: code,
                     cloudCover,
+                    ...(cloudLayers
+                        ? {
+                              cloudCoverLow: Math.round(cloudLayers.low * 100),
+                              cloudCoverMid: Math.round(cloudLayers.mid * 100),
+                              cloudCoverHigh: Math.round(cloudLayers.high * 100)
+                          }
+                        : {}),
                     windSpeed: windSpeedMax,
                     precipitation: precipSum
                 }

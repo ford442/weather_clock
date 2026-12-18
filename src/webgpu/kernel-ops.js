@@ -55,6 +55,7 @@
  * @property {(a: KValue) => KValue} cos
  * @property {(a: KValue) => KValue} abs
  * @property {(a: KValue) => KValue} sqrt
+ * @property {(a: KValue) => KValue} exp
  * @property {(a: KValue) => KValue} fract
  * @property {(a: KValue) => KValue} floor
  * @property {(a: KValue, b: KValue) => KValue} dot
@@ -171,6 +172,7 @@ export function createJSOps() {
         cos: jsUnary(Math.cos),
         abs: jsUnary(Math.abs),
         sqrt: jsUnary(Math.sqrt),
+        exp: jsUnary(Math.exp),
         fract: jsUnary((a) => a - Math.floor(a)),
         floor: jsUnary(Math.floor),
         dot: (a, b) => {
@@ -219,7 +221,7 @@ export function glslFloat(n) {
  * GLSL source executor. `statements` accumulates SSA lines; read it (or call
  * `emit()`) after the kernel ran. Inputs are bound with `input(name, type)`.
  * @param {{prefix?: string}} [options]
- * @returns {KernelOps & {statements: string[], input: (name: string, type: GLSLType) => GLSLValue, emit: (indent?: string) => string}}
+ * @returns {KernelOps & {statements: string[], input: (name: string, type: GLSLType) => GLSLValue, expr: (type: GLSLType, text: string) => GLSLValue, emit: (indent?: string) => string}}
  */
 export function createGLSLOps({ prefix = '_k' } = {}) {
     /** @type {string[]} */
@@ -277,6 +279,8 @@ export function createGLSLOps({ prefix = '_k' } = {}) {
         kind: 'glsl',
         statements,
         input: (name, type) => ({ type, s: name }),
+        // Bind a host-written expression (a texture fetch, a swizzle) once, as an SSA local.
+        expr: (type, text) => bind(type, text),
         emit: (indent = '    ') => statements.map((line) => indent + line).join('\n'),
         float: (n) => lift(n),
         vec2: (x, y) => bind('vec2', `vec2(${lift(x).s}, ${lift(y).s})`),
@@ -314,6 +318,7 @@ export function createGLSLOps({ prefix = '_k' } = {}) {
         cos: call1('cos'),
         abs: call1('abs'),
         sqrt: call1('sqrt'),
+        exp: call1('exp'),
         fract: call1('fract'),
         floor: call1('floor'),
         dot: (a, b) => bind('float', `dot(${lift(a).s}, ${lift(b).s})`),
@@ -376,6 +381,7 @@ export function createTSLOps(tsl) {
         cos: (a) => t.cos(lift(a)),
         abs: (a) => t.abs(lift(a)),
         sqrt: (a) => t.sqrt(lift(a)),
+        exp: (a) => t.exp(lift(a)),
         fract: (a) => t.fract(lift(a)),
         floor: (a) => t.floor(lift(a)),
         dot: (a, b) => t.dot(a, b),

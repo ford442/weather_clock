@@ -124,15 +124,7 @@ export function getWeatherAtTime(time, timeline) {
     const nextSev = getSeverity(nextInt.weatherCode);
     const severity = prevSev + (nextSev - prevSev) * factor;
 
-    // Interpolate wind direction (handle 360 wrap)
-    let d1 = prevInt.windDirection || 0;
-    let d2 = nextInt.windDirection || 0;
-    let diff = d2 - d1;
-    if (diff > 180) diff -= 360;
-    if (diff < -180) diff += 360;
-    let windDir = d1 + diff * factor;
-    if (windDir < 0) windDir += 360;
-    if (windDir >= 360) windDir -= 360;
+    const windDir = lerpAngle(prevInt.windDirection || 0, nextInt.windDirection || 0, factor);
 
     const lerp = (/** @type {number|null|undefined} */ a, /** @type {number|null|undefined} */ b) =>
         (a || 0) + ((b || 0) - (a || 0)) * factor;
@@ -156,8 +148,67 @@ export function getWeatherAtTime(time, timeline) {
         severity: severity,
         rainIntensity: prevInt.rainIntensity + (nextInt.rainIntensity - prevInt.rainIntensity) * factor,
         snowIntensity: prevInt.snowIntensity + (nextInt.snowIntensity - prevInt.snowIntensity) * factor,
-        fogIntensity: prevInt.fogIntensity + (nextInt.fogIntensity - prevInt.fogIntensity) * factor
+        fogIntensity: prevInt.fogIntensity + (nextInt.fogIntensity - prevInt.fogIntensity) * factor,
+        ...interpolateCloudFields(prevInt, nextInt, factor)
     };
+}
+
+/**
+ * Interpolate between two compass bearings the short way round.
+ * @param {number} a degrees
+ * @param {number} b degrees
+ * @param {number} t 0..1
+ * @returns {number} degrees in [0, 360)
+ */
+export function lerpAngle(a, b, t) {
+    let diff = b - a;
+    if (diff > 180) diff -= 360;
+    if (diff < -180) diff += 360;
+    let out = a + diff * t;
+    if (out < 0) out += 360;
+    if (out >= 360) out -= 360;
+    return out;
+}
+
+/** Cloud-layer / upper-air scalars that interpolate linearly (see `WeatherSnapshot`). */
+const CLOUD_SCALAR_FIELDS = /** @type {const} */ ([
+    'cloudCoverLow',
+    'cloudCoverMid',
+    'cloudCoverHigh',
+    'dewPoint',
+    'freezingLevel',
+    'windSpeed850',
+    'windSpeed500',
+    'windSpeed250'
+]);
+/** …and the bearings, which go the short way round. */
+const CLOUD_ANGLE_FIELDS = /** @type {const} */ (['windDirection850', 'windDirection500', 'windDirection250']);
+
+/**
+ * The optional volumetric-cloud inputs between two hourly points. A field
+ * present on only one side is held; absent on both, it stays absent (so the
+ * layer mapping can fall back to the weather code instead of reading 0 %).
+ * @param {WeatherSnapshot} prev
+ * @param {WeatherSnapshot} next
+ * @param {number} factor 0..1
+ * @returns {Partial<WeatherSnapshot>}
+ */
+export function interpolateCloudFields(prev, next, factor) {
+    /** @type {Record<string, number>} */
+    const out = {};
+    for (const field of CLOUD_SCALAR_FIELDS) {
+        const a = prev[field];
+        const b = next[field];
+        if (a == null && b == null) continue;
+        out[field] = a == null ? /** @type {number} */ (b) : b == null ? a : a + (b - a) * factor;
+    }
+    for (const field of CLOUD_ANGLE_FIELDS) {
+        const a = prev[field];
+        const b = next[field];
+        if (a == null && b == null) continue;
+        out[field] = a == null ? /** @type {number} */ (b) : b == null ? a : lerpAngle(a, b, factor);
+    }
+    return out;
 }
 
 /**

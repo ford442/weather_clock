@@ -15,6 +15,8 @@ import {
 import { initMoonWebGPU } from '../moonPhase.js';
 import { AtmosphereController } from '../atmosphere.js';
 import { getNativeRuntime } from '../native/native-runtime.js';
+import { CloudVolume } from '../effects/clouds/cloud-volume.js';
+import { isSoftwareRasterizer } from '../webgpu/RendererFactory.js';
 
 /**
  * Create the renderer, the native kernel runtime, the lights, and every scene
@@ -66,6 +68,30 @@ export async function createScene3d() {
     const groundEffects = await setupGroundEffects(scene, ground, sundial, camera, renderer, isWebGPU);
     addToScene(scene, { sky, sundial, moonGroup, ground });
 
+    // Volumetric clouds (#194): medium/high tiers on real GPUs; billboards otherwise.
+    const gpuTimer = new GpuFrameTimer(renderer, isWebGPU);
+    const clouds = new CloudVolume({
+        renderer,
+        camera,
+        isWebGPU,
+        sunLight,
+        moonLight,
+        ambientLight,
+        sky,
+        quality,
+        software: isSoftwareRasterizer(renderer),
+        controls,
+        timer: gpuTimer
+    });
+    gpuTimer.registerScope('clouds', (ms) => clouds.recordGpuTime(ms));
+    weatherEffects.setCloudVolume(clouds);
+    try {
+        await pipeline.setClouds(clouds);
+    } catch (error) {
+        console.warn('[clouds] volumetric pass unavailable; keeping billboard clouds:', error);
+        clouds.backendError = String(/** @type {any} */ (error)?.message ?? error);
+    }
+
     const scene3d = {
         scene,
         camera,
@@ -82,7 +108,8 @@ export async function createScene3d() {
         moonLight,
         ambientLight,
         controls,
-        gpuTimer: new GpuFrameTimer(renderer, isWebGPU)
+        clouds,
+        gpuTimer
     };
     return { scene3d, clock, isWebGPU, quality };
 }

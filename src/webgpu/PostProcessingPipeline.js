@@ -24,6 +24,9 @@ import * as THREE from 'three';
  * @property {(pixelRatio: number) => void} setPixelRatio
  * @property {(options?: {enabled?: boolean, strength?: number, radius?: number, threshold?: number}) => void} setBloom
  * @property {(options?: {enabled?: boolean, intensity?: number}) => void} setHeatShimmer
+ * @property {(volume: import('../effects/clouds/cloud-volume.js').CloudVolume|null) => Promise<void>} setClouds
+ *   Composite the volumetric clouds between the scene and bloom (#194); null removes them.
+ *   Loads the backend's cloud pass lazily and marks the volume `backendReady`.
  * @property {() => void} dispose
  */
 
@@ -67,24 +70,72 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
                 .mul(shimmerEnabled)
                 .mul(groundMask);
             const shimmeredUv = uv().add(vec2(shimmerOffset, 0));
-            const shimmeredScenePassColor = scenePassColor.uv(shimmeredUv);
 
-            const bloomPass = bloom(scenePassColor, strength, radius, threshold);
             let bloomEnabled = !disableBloom;
             // FXAA wants display-referred input, so tone map + colour-convert
             // first and switch off the chain's own output transform.
             const finish = (/** @type {any} */ node) => (fxaa ? fxaa(renderOutput(node)) : node);
-            const withBloom = finish(shimmeredScenePassColor.add(bloomPass));
-            const withoutBloom = fxaa ? finish(shimmeredScenePassColor) : null;
             if (fxaa) pp.outputColorTransform = false;
+
+            /**
+             * The chain's base colour at a uv (null = the pass's own uv): the scene,
+             * or the scene with the volumetric clouds composited over it.
+             * @type {(uvNode: any) => any}
+             */
+            const sceneColorAt = (/** @type {any} */ uvNode) =>
+                uvNode ? scenePassColor.sample(uvNode) : scenePassColor;
+            let colorAt = sceneColorAt;
+            /** @type {any} */
+            let bloomPass = bloom(colorAt(null), strength, radius, threshold);
+            /** @type {any} */
+            let withBloom = null;
+            /** @type {any} */
+            let withoutBloom = null;
             const selectOutput = () => {
-                pp.outputNode = bloomEnabled || !withoutBloom ? withBloom : withoutBloom;
+                pp.outputNode = bloomEnabled ? withBloom : withoutBloom;
                 pp.needsUpdate = true;
             };
-            selectOutput();
+            const buildChain = () => {
+                withBloom = finish(colorAt(shimmeredUv).add(bloomPass));
+                withoutBloom = finish(colorAt(shimmeredUv));
+                selectOutput();
+            };
+            buildChain();
+            /** Swap the base colour, keeping the bloom's current settings. */
+            const rebuildBloom = () => {
+                const previous = bloomPass;
+                bloomPass = bloom(
+                    colorAt(null),
+                    previous.strength.value,
+                    previous.radius.value,
+                    previous.threshold.value
+                );
+                previous.dispose();
+                buildChain();
+            };
+
+            /** @type {import('../effects/clouds/CloudVolumeNode.js').CloudVolumeNode|null} */
+            let cloudNode = null;
+            /** @type {import('../effects/clouds/cloud-volume.js').CloudVolume|null} */
+            let cloudVolume = null;
+            let chainHasClouds = false;
+            // The composite joins the chain only while the volume is visible, so the
+            // billboard tiers pay nothing for it (one recompile per switch).
+            const syncCloudChain = () => {
+                const node = cloudNode;
+                const want = !!node && !!cloudVolume && cloudVolume.opacity > 0;
+                if (want === chainHasClouds) return;
+                chainHasClouds = want;
+                colorAt = want && node ? (uvNode) => node.composite(uvNode ?? uv()) : sceneColorAt;
+                if (!want) node?.resetHistory();
+                rebuildBloom();
+            };
 
             return {
-                render: () => (bloomEnabled || fxaa ? pp.render() : renderer.render(scene, camera)),
+                render: () => {
+                    syncCloudChain();
+                    return bloomEnabled || fxaa || chainHasClouds ? pp.render() : renderer.render(scene, camera);
+                },
                 setSize: (w, h) => {
                     renderer.setSize(w, h);
                     pp.needsUpdate = true;
@@ -96,7 +147,7 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
                     const next = options.enabled ?? bloomEnabled;
                     if (next !== bloomEnabled) {
                         bloomEnabled = next;
-                        if (fxaa) selectOutput();
+                        selectOutput();
                     }
                     if (options.strength != null) bloomPass.strength.value = options.strength;
                     if (options.radius != null) bloomPass.radius.value = options.radius;
@@ -106,7 +157,21 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
                     if (options.enabled != null) shimmerEnabled.value = options.enabled ? 1 : 0;
                     if (options.intensity != null) shimmerIntensity.value = options.intensity;
                 },
+                setClouds: async (volume) => {
+                    if (cloudVolume) cloudVolume.backendReady = false;
+                    const previous = cloudNode;
+                    cloudNode = null;
+                    cloudVolume = null;
+                    syncCloudChain();
+                    previous?.dispose();
+                    if (!volume) return;
+                    const { CloudVolumeNode } = await import('../effects/clouds/CloudVolumeNode.js');
+                    cloudNode = new CloudVolumeNode(volume, /** @type {THREE.PerspectiveCamera} */ (camera), scenePass);
+                    cloudVolume = volume;
+                    volume.backendReady = true;
+                },
                 dispose: () => {
+                    cloudNode?.dispose();
                     pp.dispose();
                 }
             };
@@ -118,6 +183,7 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
                 setPixelRatio: () => {},
                 setBloom: () => {},
                 setHeatShimmer: () => {},
+                setClouds: async () => {},
                 dispose: () => {}
             };
         }
@@ -191,11 +257,18 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
 
     let shimmerClockMs = 0;
 
+    /** @type {import('../effects/clouds/cloud-pass-webgl.js').CloudVolumePass|null} */
+    let cloudPass = null;
+    /** @type {import('../effects/clouds/cloud-volume.js').CloudVolume|null} */
+    let cloudVolume = null;
+
     return {
         render: () => {
             shimmerClockMs = performance.now();
             heatShimmerPass.uniforms.uTime.value = shimmerClockMs * 0.001;
-            return bloomEnabled || fxaaPass ? composer.render() : renderer.render(scene, camera);
+            const clouds = !!cloudPass && !!cloudVolume && cloudVolume.opacity > 0;
+            if (cloudPass) cloudPass.enabled = clouds;
+            return bloomEnabled || fxaaPass || clouds ? composer.render() : renderer.render(scene, camera);
         },
         setSize: (w, h) => {
             composer.setSize(w, h);
@@ -216,7 +289,30 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
             if (options.enabled != null) heatShimmerPass.uniforms.uEnabled.value = options.enabled ? 1 : 0;
             if (options.intensity != null) heatShimmerPass.uniforms.uIntensity.value = options.intensity;
         },
+        setClouds: async (volume) => {
+            if (cloudPass) {
+                composer.removePass(cloudPass);
+                cloudPass.dispose();
+                cloudPass = null;
+            }
+            if (cloudVolume) cloudVolume.backendReady = false;
+            cloudVolume = volume;
+            if (!volume) return;
+            const { CloudVolumePass } = await import('../effects/clouds/cloud-pass-webgl.js');
+            // The march stops at scene geometry: the composer's targets keep their depth as a texture.
+            for (const target of [composer.renderTarget1, composer.renderTarget2]) {
+                if (!target.depthTexture) {
+                    target.depthTexture = new THREE.DepthTexture(target.width, target.height);
+                    target.depthTexture.type = THREE.UnsignedIntType;
+                }
+            }
+            cloudPass = new CloudVolumePass(volume, /** @type {THREE.PerspectiveCamera} */ (camera));
+            cloudPass.enabled = false;
+            composer.insertPass(cloudPass, 1);
+            volume.backendReady = true;
+        },
         dispose: () => {
+            cloudPass?.dispose();
             composer.dispose();
         }
     };

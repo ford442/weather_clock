@@ -858,3 +858,165 @@ export class TrendIndicator {
         this.group = null;
     }
 }
+
+// --- Cloud Strata (#194) ---
+
+/** The low / mid / high decks around a column: height on the column, reach, colour, drift. */
+export const CLOUD_STRATA_CONFIG = Object.freeze({
+    layers: Object.freeze([
+        Object.freeze({
+            key: 'low',
+            y: 0.1,
+            outer: 1.78,
+            color: 0xc4ccd6,
+            maxOpacity: 0.78,
+            spin: 0.05,
+            streaky: false
+        }),
+        Object.freeze({
+            key: 'mid',
+            y: 0.26,
+            outer: 1.62,
+            color: 0xdfe5ec,
+            maxOpacity: 0.62,
+            spin: 0.08,
+            streaky: false
+        }),
+        Object.freeze({ key: 'high', y: 0.41, outer: 1.5, color: 0xf3f7ff, maxOpacity: 0.5, spin: 0.13, streaky: true })
+    ]),
+    /** Fractions below this draw nothing: a clear layer is simply absent. */
+    minFraction: 0.04,
+    /** Opacity of the thinnest visible deck, before the fraction scales it up. */
+    baseOpacity: 0.12
+});
+
+/** @type {Record<'puffy'|'streaky', THREE.CanvasTexture|null>} */
+const strataTextures = { puffy: null, streaky: null };
+
+/**
+ * Lazily-built deck textures shared by every column: soft puffs for the low and
+ * mid decks, long thin arcs for cirrus. Seeded, so every load draws the same sky.
+ * @param {'puffy'|'streaky'} kind
+ * @returns {THREE.CanvasTexture}
+ */
+function getStrataTexture(kind) {
+    const cached = strataTextures[kind];
+    if (cached) return cached;
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
+    let seed = kind === 'puffy' ? 0x194a : 0x194c;
+    const rand = () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 2 ** 32;
+    };
+    const c = size / 2;
+    if (kind === 'puffy') {
+        for (let i = 0; i < 70; i++) {
+            const angle = rand() * Math.PI * 2;
+            const r = c * (0.62 + rand() * 0.32);
+            const x = c + Math.cos(angle) * r;
+            const y = c + Math.sin(angle) * r;
+            const blob = size * (0.05 + rand() * 0.07);
+            const g = ctx.createRadialGradient(x, y, 0, x, y, blob);
+            g.addColorStop(0, 'rgba(255,255,255,0.55)');
+            g.addColorStop(1, 'rgba(255,255,255,0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.arc(x, y, blob, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    } else {
+        ctx.lineCap = 'round';
+        for (let i = 0; i < 18; i++) {
+            const r = c * (0.66 + rand() * 0.28);
+            const start = rand() * Math.PI * 2;
+            ctx.strokeStyle = `rgba(255,255,255,${0.35 + rand() * 0.4})`;
+            ctx.lineWidth = 1 + rand() * 2;
+            ctx.beginPath();
+            ctx.arc(c, c, r, start, start + 0.5 + rand() * 0.9);
+            ctx.stroke();
+        }
+    }
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.minFilter = THREE.LinearFilter;
+    texture.magFilter = THREE.LinearFilter;
+    strataTextures[kind] = texture;
+    return texture;
+}
+
+/**
+ * Opacity of one deck for its fraction (0 hides it).
+ * @param {number} fraction 0–1
+ * @param {number} maxOpacity
+ */
+export function strataOpacity(fraction, maxOpacity) {
+    const f = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
+    if (f < CLOUD_STRATA_CONFIG.minFraction) return 0;
+    const base = CLOUD_STRATA_CONFIG.baseOpacity;
+    return base + (maxOpacity - base) * f;
+}
+
+/**
+ * The day's low / mid / high cloud split as three translucent decks around the
+ * column, at three heights: a front reads as a stack, a cirrus day as one thin
+ * high ring. Drawn only from measured layer data; no text.
+ */
+export class CloudStrata {
+    /**
+     * @param {CloudLayerFractions} fractions
+     * @param {THREE.Object3D} parentMesh
+     * @param {number} radius - Column radius.
+     * @param {number} height - Column height.
+     */
+    constructor(fractions, parentMesh, radius, height) {
+        this.group = new THREE.Group();
+        this.group.name = 'CloudStrata';
+        /** @type {Array<{mesh: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>, spin: number}>} */
+        this.decks = [];
+        for (const layer of CLOUD_STRATA_CONFIG.layers) {
+            const fraction = fractions[/** @type {'low'|'mid'|'high'} */ (layer.key)];
+            const opacity = strataOpacity(fraction, layer.maxOpacity);
+            if (opacity <= 0) continue;
+            const geometry = new THREE.RingGeometry(radius * 1.04, radius * layer.outer, 48, 1);
+            const material = new THREE.MeshBasicMaterial({
+                color: layer.color,
+                map: getStrataTexture(layer.streaky ? 'streaky' : 'puffy'),
+                transparent: true,
+                opacity,
+                depthWrite: false,
+                side: THREE.DoubleSide
+            });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.rotation.x = -Math.PI / 2;
+            mesh.position.y = height * layer.y;
+            mesh.name = `CloudStrata.${layer.key}`;
+            mesh.userData.fraction = fraction;
+            this.group.add(mesh);
+            this.decks.push({ mesh, spin: layer.spin });
+        }
+        parentMesh.add(this.group);
+    }
+
+    /** @param {number} delta - Seconds since the previous frame. */
+    update(delta) {
+        // Each deck turns on its own wind: the higher, the faster.
+        for (const deck of this.decks) deck.mesh.rotation.z -= delta * deck.spin;
+    }
+
+    /** @param {boolean} visible */
+    setVisible(visible) {
+        this.group.visible = visible;
+    }
+
+    dispose() {
+        for (const deck of this.decks) {
+            deck.mesh.geometry.dispose();
+            deck.mesh.material.dispose();
+        }
+        this.decks = [];
+        this.group.parent?.remove(this.group);
+    }
+}

@@ -63,6 +63,19 @@ function manualChunks(id) {
         return 'forecast';
     }
 
+    // The volumetric cloud passes (#194), one per backend, loaded by
+    // PostProcessingPipeline.setClouds(). The TSL node imports three/webgpu
+    // statically, so it must never fall into the app chunk.
+    if (normalizedId.endsWith('/src/effects/clouds/CloudVolumeNode.js')) {
+        return 'clouds-webgpu';
+    }
+    if (
+        normalizedId.endsWith('/src/effects/clouds/cloud-pass-webgl.js') ||
+        normalizedId.endsWith('/src/effects/clouds/cloud-shaders-glsl.js')
+    ) {
+        return 'clouds-webgl';
+    }
+
     // Time-lapse export (MediaRecorder sweep) loads on the first `L`.
     if (normalizedId.endsWith('/src/capture/timelapse.js')) {
         return 'timelapse';

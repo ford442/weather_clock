@@ -140,6 +140,34 @@ interface WeatherSnapshot {
     aerosol?: { aerosolOpticalDepth?: number | null; dust?: number | null; ozone?: number | null } | null;
     /** Pollen load 0..1 (see air-quality.js#getPollenIntensity), drives the pollen motes. */
     pollenIntensity?: number;
+    /**
+     * Open-Meteo's cloud layer split, 0-100 %: low (< 3 km, fog included),
+     * mid (3–8 km), high (> 8 km). Absent when the source had no such column;
+     * `sky/cloud-layers.js` then splits `cloudCover` by weather code instead.
+     */
+    cloudCoverLow?: number;
+    cloudCoverMid?: number;
+    cloudCoverHigh?: number;
+    /** 2 m dew point, °C. With `temp` it puts the cumulus base at the lifting condensation level. */
+    dewPoint?: number;
+    /** Height of the 0 °C isotherm above sea level, m (forecast endpoint only). */
+    freezingLevel?: number;
+    /** Wind at 850 hPa (~1.5 km, the low layer's steering level): km/h, and degrees the wind blows from. */
+    windSpeed850?: number;
+    windDirection850?: number;
+    /** Wind at 500 hPa (~5.5 km, the mid layer). */
+    windSpeed500?: number;
+    windDirection500?: number;
+    /** Wind at 250 hPa (~10 km, the jet level where cirrus lives). */
+    windSpeed250?: number;
+    windDirection250?: number;
+}
+
+/** Fraction of the sky (0..1) each Open-Meteo cloud layer covers; see `sky/cloud-layers.js`. */
+interface CloudLayerFractions {
+    low: number;
+    mid: number;
+    high: number;
 }
 
 /** WeatherSnapshot after weather-simulation.js#ensureIntensities() has populated its precipitation intensities. */
@@ -179,6 +207,8 @@ interface DailyForecastDay {
     windDir: number;
     cloudCover: number;
     visibility: number;
+    /** Day-mean layer split; null when the response carried no layer columns. */
+    cloudLayers?: CloudLayerFractions | null;
     hourly: DailyForecastHourlyPoint[];
     units: {
         temperature: string;
@@ -264,6 +294,10 @@ interface TimelineHourlyPoint {
     humidity: number | null;
     /** Mean sea-level pressure, hPa; null when the API had no coverage for this hour. */
     pressure: number | null;
+    /** Open-Meteo layer split, 0-100 %; null when the API had no coverage for this hour. */
+    cloudCoverLow?: number | null;
+    cloudCoverMid?: number | null;
+    cloudCoverHigh?: number | null;
 }
 
 /** One day of the 21-day timeline (10 past + today + 10 forecast). */
@@ -282,6 +316,8 @@ interface TimelineDayData {
     humidityAvg: number | null;
     /** Day-mean sea-level pressure, hPa; null when the API had no coverage. */
     pressureAvg: number | null;
+    /** Day-mean cloud layer split; null when the API had no layer coverage for the day. */
+    cloudLayers?: CloudLayerFractions | null;
     /** Present only on historical days once accuracy data is available. */
     prediction?: { source: string; sampleSize: number };
     accuracy?: TimelineForecastAccuracy;
@@ -311,6 +347,9 @@ interface OpenMeteoTimelineHourly {
     precipitation?: (number | null)[];
     relative_humidity_2m?: (number | null)[];
     pressure_msl?: (number | null)[];
+    cloud_cover_low?: (number | null)[];
+    cloud_cover_mid?: (number | null)[];
+    cloud_cover_high?: (number | null)[];
 }
 
 /** Open-Meteo daily block as requested by the timeline (parallel arrays indexed by `time`). */
