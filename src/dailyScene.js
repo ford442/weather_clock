@@ -3,6 +3,7 @@ import { updateSingleWeatherLighting, getSeverity, deriveDailyAtmosphere } from 
 import { updateMoonVisuals } from './moonPhase.js';
 import { AstronomyService } from './astronomy.js';
 import { buildWeatherEffectConfig } from './effects/weather-effects.js';
+import { hasLayerData } from './sky/cloud-layers.js';
 
 const DEFAULT_LOCATION = { lat: 40.7128, lon: -74.006 };
 
@@ -147,6 +148,22 @@ export function buildDailySceneSnapshot(day, representativeTime = null) {
     const showers = source.showersSum ?? hourly.showers ?? 0;
     const snowfall = source.snowfallSum ?? hourly.snowfall ?? (weatherCodeImpliesSnow(weatherCode) ? precipSum : 0);
 
+    // The measured low / mid / high split (#194), so the vignette's clouds stack like the day's.
+    /** @type {{cloudCoverLow?: number, cloudCoverMid?: number, cloudCoverHigh?: number}} */
+    const layers = hasLayerData(/** @type {WeatherSnapshot} */ (hourly))
+        ? {
+              cloudCoverLow: hourly.cloudCoverLow,
+              cloudCoverMid: hourly.cloudCoverMid,
+              cloudCoverHigh: hourly.cloudCoverHigh
+          }
+        : source.cloudLayers
+          ? {
+                cloudCoverLow: source.cloudLayers.low * 100,
+                cloudCoverMid: source.cloudLayers.mid * 100,
+                cloudCoverHigh: source.cloudLayers.high * 100
+            }
+          : {};
+
     const rainIntensity = clamp((rain + showers) / 8 + (weatherCodeImpliesRain(weatherCode) ? 0.18 : 0), 0, 1);
     const snowIntensity = clamp(snowfall / 4 + (weatherCodeImpliesSnow(weatherCode) ? 0.25 : 0), 0, 1);
     const fogIntensity = weatherCode === 45 || weatherCode === 48 ? 1 : clamp(1 - visibility / 2000, 0, 1);
@@ -154,6 +171,7 @@ export function buildDailySceneSnapshot(day, representativeTime = null) {
     return {
         weatherCode,
         cloudCover,
+        ...layers,
         windSpeed,
         windDirection,
         visibility,

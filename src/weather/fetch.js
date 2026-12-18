@@ -17,10 +17,62 @@ import { getWeatherDescription, findClosestHourIndex } from './conditions.js';
 
 const FORECAST_VARIABLES =
     'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,visibility,rain,showers,snowfall,pressure_msl,uv_index';
-const FORECAST_HOURLY_VARIABLES = `${FORECAST_VARIABLES},precipitation_probability`;
-// The archive has no UV / precipitation probability / visibility.
-const ARCHIVE_HOURLY_VARIABLES =
-    'temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,rain,showers,snowfall,pressure_msl';
+/**
+ * The volumetric clouds' inputs (#194): Open-Meteo's layer split (low < 3 km
+ * including fog, mid 3–8 km, high > 8 km) and the 2 m dew point, which with the
+ * temperature puts the cumulus base at the lifting condensation level. There is
+ * no `cloud_base` variable; the LCL is the physical stand-in.
+ */
+export const CLOUD_LAYER_VARIABLES = 'cloud_cover_low,cloud_cover_mid,cloud_cover_high,dew_point_2m';
+/**
+ * Upper air, forecast endpoint only: the 0 °C level and the winds each cloud
+ * layer actually rides — 850 hPa (~1.5 km, low), 500 hPa (~5.5 km, mid) and
+ * 250 hPa (~10 km, the jet level where cirrus lives).
+ */
+export const UPPER_AIR_VARIABLES =
+    'freezing_level_height,wind_speed_850hPa,wind_direction_850hPa,wind_speed_500hPa,wind_direction_500hPa,wind_speed_250hPa,wind_direction_250hPa';
+const FORECAST_HOURLY_VARIABLES = `${FORECAST_VARIABLES},precipitation_probability,${CLOUD_LAYER_VARIABLES},${UPPER_AIR_VARIABLES}`;
+// The archive has no UV / precipitation probability / visibility, and ERA5 on
+// Open-Meteo serves no pressure levels; it does carry the layer split.
+const ARCHIVE_HOURLY_VARIABLES = `temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,rain,showers,snowfall,pressure_msl,${CLOUD_LAYER_VARIABLES}`;
+
+/**
+ * Hourly column → snapshot field for the optional cloud-layer / upper-air
+ * inputs. A missing column or a null hour leaves the field out, so consumers
+ * can tell "no data" (fall back to the weather code) from a real 0 %.
+ * @type {ReadonlyArray<[string, keyof WeatherSnapshot]>}
+ */
+const CLOUD_FIELD_COLUMNS = Object.freeze([
+    ['cloud_cover_low', 'cloudCoverLow'],
+    ['cloud_cover_mid', 'cloudCoverMid'],
+    ['cloud_cover_high', 'cloudCoverHigh'],
+    ['dew_point_2m', 'dewPoint'],
+    ['freezing_level_height', 'freezingLevel'],
+    ['wind_speed_850hPa', 'windSpeed850'],
+    ['wind_direction_850hPa', 'windDirection850'],
+    ['wind_speed_500hPa', 'windSpeed500'],
+    ['wind_direction_500hPa', 'windDirection500'],
+    ['wind_speed_250hPa', 'windSpeed250'],
+    ['wind_direction_250hPa', 'windDirection250']
+]);
+
+/**
+ * The cloud-layer and upper-air fields present at hour `i` (absent columns and
+ * null hours are skipped, never written as 0).
+ * @param {HourlyColumns|null|undefined} hourly
+ * @param {number} i
+ * @returns {Partial<WeatherSnapshot>}
+ */
+export function parseCloudFields(hourly, i) {
+    /** @type {Record<string, number>} */
+    const out = {};
+    if (!hourly || i < 0) return out;
+    for (const [column, field] of CLOUD_FIELD_COLUMNS) {
+        const value = hourly[column]?.[i];
+        if (typeof value === 'number' && Number.isFinite(value)) out[field] = value;
+    }
+    return out;
+}
 
 /** The past and forecast snapshots sit this far either side of now. */
 const SNAPSHOT_OFFSET_MS = 3 * 60 * 60 * 1000;
@@ -47,7 +99,8 @@ export function parseHourlyPoint(hourly, i) {
         rain: hourly.rain ? hourly.rain[i] : 0,
         showers: hourly.showers ? hourly.showers[i] : 0,
         snowfall: hourly.snowfall ? hourly.snowfall[i] : 0,
-        pressure: hourly.pressure_msl ? hourly.pressure_msl[i] : 1013.25
+        pressure: hourly.pressure_msl ? hourly.pressure_msl[i] : 1013.25,
+        ...parseCloudFields(hourly, i)
     };
 }
 
@@ -127,7 +180,10 @@ export async function fetchWeatherSnapshot(fetchJSON, latitude, longitude, now =
         rain: cur.rain,
         showers: cur.showers,
         snowfall: cur.snowfall,
-        pressure: cur.pressure_msl ?? 1013.25
+        pressure: cur.pressure_msl ?? 1013.25,
+        // `current=` stays on the surface variables; the layer split and the
+        // winds aloft come from the forecast hour nearest now.
+        ...(hourly?.time ? parseCloudFields(hourly, findClosestHourIndex(hourly.time, now)) : {})
     };
 
     // Past conditions (3 h ago, from archive)
@@ -156,7 +212,8 @@ export async function fetchWeatherSnapshot(fetchJSON, latitude, longitude, now =
         rain: hist.rain ? (hist.rain[pastIdx] ?? 0) : 0,
         showers: hist.showers ? (hist.showers[pastIdx] ?? 0) : 0,
         snowfall: hist.snowfall ? (hist.snowfall[pastIdx] ?? 0) : 0,
-        pressure: hist.pressure_msl ? (hist.pressure_msl[pastIdx] ?? current.pressure) : current.pressure
+        pressure: hist.pressure_msl ? (hist.pressure_msl[pastIdx] ?? current.pressure) : current.pressure,
+        ...parseCloudFields(hist, pastIdx)
     };
 
     // Forecast conditions (+3 h)
@@ -184,7 +241,8 @@ export async function fetchWeatherSnapshot(fetchJSON, latitude, longitude, now =
         rain: fc.rain ? (fc.rain[futureIdx] ?? 0) : 0,
         showers: fc.showers ? (fc.showers[futureIdx] ?? 0) : 0,
         snowfall: fc.snowfall ? (fc.snowfall[futureIdx] ?? 0) : 0,
-        pressure: fc.pressure_msl ? (fc.pressure_msl[futureIdx] ?? current.pressure) : current.pressure
+        pressure: fc.pressure_msl ? (fc.pressure_msl[futureIdx] ?? current.pressure) : current.pressure,
+        ...parseCloudFields(fc, futureIdx)
     };
 
     // Sunrise/sunset via SunCalc

@@ -9,8 +9,11 @@ import {
 import { ParticleSystemBase } from './particle-base.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
 
-/** World units a cloud may drift beyond its zone before wrapping, for cross-zone continuity. */
-export const CLOUD_ZONE_OVERLAP = 2.2;
+/**
+ * World units a cloud may drift beyond its zone before wrapping, for cross-zone
+ * continuity. The volumetric field blends its zones over the same width.
+ */
+export const CLOUD_ZONE_OVERLAP = SCENE_LAYOUT.clouds.zoneOverlap;
 
 /**
  * @typedef {{x: number, y: number, z: number, scale: number, rotation: number, rotSpeed: number, colorT: number}} CloudPuff

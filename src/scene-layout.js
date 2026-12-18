@@ -40,6 +40,38 @@ const VOLUME = Object.freeze(
 );
 
 /**
+ * The volumetric cloud field (#194). Layers are shells over an exaggerated
+ * planet: a sample's layer height is `h = y + r² / (2 · curvatureRadius)`,
+ * with `r` its horizontal distance from the dial. Over the dial the shells are
+ * flat and physical (shadows, rain), and toward the horizon they bend down
+ * into the backdrop, where the default camera (eye at y = 5, pitched down at
+ * the dial) can see low, mid, and high stacked in depth. Heights are scene
+ * units of `h`; `sky/cloud-layers.js` maps Open-Meteo's metres onto them.
+ */
+const CLOUDS = Object.freeze({
+    curvatureRadius: 40,
+    /** Clouds may drift this far past their zone's hard edges (also the zone blend half-width). */
+    zoneOverlap: 2.2,
+    /** The march never goes past this distance from the camera… */
+    maxDistance: 64,
+    /** …and density fades out over the last stretch before it. */
+    fadeStart: 46,
+    /** Density fades in over this distance from the camera so the eye never starts inside a cloud. */
+    nearFade: Object.freeze({ start: 1.2, end: 6 }),
+    low: Object.freeze({
+        /** Cloud base for the lowest / highest lifting condensation level. */
+        baseMin: 3.3,
+        baseMax: 5.4,
+        /** Scene units per metre of cloud depth (2 km of cumulus ≈ 2.6 units). */
+        unitsPerMetre: 0.0013,
+        /** A cumulonimbus may tower up to here, through the mid and high shells. */
+        towerTop: 12.2
+    }),
+    mid: Object.freeze({ base: 7.4, thickness: 1.5 }),
+    high: Object.freeze({ base: 11.2, thickness: 0.9 })
+});
+
+/**
  * Camera near/far vs sky vs star sphere:
  * `camera.far` (2e6) > `sky.scale` (450000) > `starSphere.radius` (2000) so
  * the star sphere sits inside the sky disc and well away from the sundial.
@@ -59,6 +91,8 @@ export const SCENE_LAYOUT = Object.freeze({
     sceneSpan: Object.freeze({ minX: PAST.minX, maxX: FUTURE.maxX }),
     // Z-axis wrap bounds shared by fog planes drifting within a zone.
     fog: WEATHER_Z,
+    /** Volumetric cloud shells; see `CLOUDS` above. */
+    clouds: CLOUDS,
     /**
      * The only source of Z and spawn-Y for rain, snow, dust, pollen, and
      * lightning (WebGL and WebGPU). X still comes from the zone; Z wraps here

@@ -147,6 +147,23 @@ function detectSoftwareWebGL(renderer) {
 }
 
 /**
+ * Is this renderer rasterising in software (SwiftShader, llvmpipe, …)? Unlike
+ * `softwareRenderer` in the factory's result, this also answers under
+ * `?test=1`, where the factory keeps the requested tier so the baselines stay
+ * comparable: features too slow for a CPU rasteriser (the volumetric clouds)
+ * ask here so the SwiftShader baselines keep their cheap fallback.
+ * @param {any} renderer
+ * @returns {boolean}
+ */
+export function isSoftwareRasterizer(renderer) {
+    if (lastRendererInfo?.softwareRenderer) return true;
+    if (renderer?.isWebGPURenderer) {
+        return /swiftshader|llvmpipe|softpipe|software|cpu/i.test(String(lastRendererInfo?.adapterName ?? ''));
+    }
+    return detectSoftwareWebGL(renderer);
+}
+
+/**
  * Probe, on a throwaway canvas, whether the browser will hand out a WebGL context under
  * `failIfMajorPerformanceCaveat: true` (i.e. hardware-backed). Lets us skip constructing a
  * `THREE.WebGLRenderer` that is doomed to fail: when `getContext` returns null three keeps

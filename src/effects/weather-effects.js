@@ -12,6 +12,12 @@ import { SCENE_LAYOUT } from '../scene-layout.js';
 import { TemporalBand } from './temporal-band.js';
 import { computeTemporalNarrative } from '../temporal-narrative.js';
 import { getHumidityHaze } from '../moisture-pressure.js';
+import {
+    billboardCoversFromLayers,
+    getConvectiveFraction,
+    getLayerFractions,
+    hasLayerData
+} from '../sky/cloud-layers.js';
 
 /**
  * @param {number} value
@@ -163,6 +169,12 @@ export class WeatherEffects {
         this.temporalBand = quality === 'thumbnail' ? null : new TemporalBand(scene);
         /** @type {import('../temporal-narrative.js').TemporalNarrative|null} */
         this.narrative = null;
+        /**
+         * The volumetric clouds (#194), attached by bootstrap. While it is
+         * active the billboard clouds fade out under it.
+         * @type {import('./clouds/cloud-volume.js').CloudVolume|null}
+         */
+        this.cloudVolume = null;
 
         // One class per precipitation feature; a WebGPU renderer selects its TSL executor.
         /** @type {import('three/webgpu').WebGPURenderer|null} */
@@ -293,6 +305,7 @@ export class WeatherEffects {
         for (const system of this._qualitySystems) system?.dispose?.();
         this.quality = quality;
         this.starField?.setQuality?.(quality);
+        if (quality !== 'thumbnail') this.cloudVolume?.setQuality(quality);
         this._createQualitySystems(particleDivisor);
 
         if (this._webgpuInitialized) {
@@ -462,6 +475,43 @@ export class WeatherEffects {
     }
 
     /**
+     * Billboard cover per type for one zone: Open-Meteo's low/mid/high split
+     * when the snapshot has it, the weather-code split otherwise, faded out
+     * while the volumetric clouds are drawn.
+     * @param {WeatherSnapshot} snap
+     * @param {{code: number, cloud: number, rain: number, snow: number, fog: number, humidityHaze: number}} z
+     * @returns {{cumulus: number, stratus: number, cirrus: number}}
+     */
+    _billboardCovers(snap, z) {
+        const covers = hasLayerData(snap)
+            ? billboardCoversFromLayers(getLayerFractions(snap), getConvectiveFraction(snap))
+            : this._cloudTypeCovers(z.code, z.cloud, z.rain, z.snow, z.fog, z.humidityHaze);
+        const keep = 1 - (this.cloudVolume?.opacity ?? 0);
+        if (keep < 1) {
+            covers.cumulus *= keep;
+            covers.stratus *= keep;
+            covers.cirrus *= keep;
+        }
+        return covers;
+    }
+
+    /**
+     * Attach the volumetric cloud controller (bootstrap does, once).
+     * @param {import('./clouds/cloud-volume.js').CloudVolume|null} volume
+     */
+    setCloudVolume(volume) {
+        this.cloudVolume = volume;
+    }
+
+    /**
+     * What draws the clouds and from what (`aetherDebug.getCloudState()`).
+     */
+    getCloudState() {
+        if (this.cloudVolume) return this.cloudVolume.getState();
+        return { renderer: 'billboard', mode: 'auto', reason: 'no-volume' };
+    }
+
+    /**
      * Push each zone's slice of the narrative into that zone's cloud systems, so the
      * departing/arriving drift and the blue-vs-red temperature tint are consistent
      * across every cloud layer.
@@ -533,10 +583,11 @@ export class WeatherEffects {
         this.narrative = narrative;
         this._applyNarrative(narrative);
         this.temporalBand?.update(narrative, delta);
+        this.cloudVolume?.update({ past, current, forecast, delta, narrative });
 
-        const pCovers = this._cloudTypeCovers(p.code, p.cloud, p.rain, p.snow, p.fog, p.humidityHaze);
-        const cCovers = this._cloudTypeCovers(c.code, c.cloud, c.rain, c.snow, c.fog, c.humidityHaze);
-        const fCovers = this._cloudTypeCovers(f.code, f.cloud, f.rain, f.snow, f.fog, f.humidityHaze);
+        const pCovers = this._billboardCovers(past, p);
+        const cCovers = this._billboardCovers(current, c);
+        const fCovers = this._billboardCovers(forecast, f);
 
         /** @type {CloudColorArgs} */
         const args = [
@@ -685,7 +736,16 @@ export class WeatherEffects {
             lightColor
         );
         this.currSnow.update(delta, wind, dir, snowI, lightColor);
-        const covers = this._cloudTypeCovers(code, cCover, rainI, snowI, fogI, humidityHaze);
+        // A forecast day is one sky: the same snapshot in all three zones, no narrative tint.
+        this.cloudVolume?.update({ past: weatherSnap, current: weatherSnap, forecast: weatherSnap, delta });
+        const covers = this._billboardCovers(weatherSnap, {
+            code,
+            cloud: cCover,
+            rain: rainI,
+            snow: snowI,
+            fog: fogI,
+            humidityHaze
+        });
         /** @type {CloudColorArgs} */
         const args = [
             lightColor ?? undefined,

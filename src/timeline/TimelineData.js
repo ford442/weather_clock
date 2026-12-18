@@ -13,12 +13,34 @@ import SunCalc from 'suncalc';
 import { fetchJSON, forecastUrl, archiveUrl, climateUrl, previousRunsUrl } from '../net/openMeteoClient.js';
 import { TTLCache } from '../net/weatherCache.js';
 import { calculateAccuracyMetrics, ACCURACY_CACHE_TTL_MS } from '../accuracy.js';
+import { meanCloudLayers } from '../sky/cloud-layers.js';
 
 const CACHE_TTL = 60 * 60 * 1000; // 1 hour in milliseconds
 const ACCURACY_MIN_SAMPLE_SIZE = 8; // Hours of valid comparison pairs required per day
 // Memory-only cache (see src/net/weatherCache.js for the documented policy
 // split between this and WeatherService's localStorage-backed cache).
 const MAX_MEMORY_ENTRIES = 50;
+
+/** The low / mid / high cloud split (#194), on both the archive and the forecast endpoints. */
+const TIMELINE_CLOUD_LAYERS = 'cloud_cover_low,cloud_cover_mid,cloud_cover_high';
+
+/**
+ * The layer split of one hourly row, only where the API returned a number.
+ * @param {OpenMeteoTimelineHourly} hourly
+ * @param {number} i
+ * @returns {{cloudCoverLow?: number, cloudCoverMid?: number, cloudCoverHigh?: number}}
+ */
+function layerCovers(hourly, i) {
+    /** @type {{cloudCoverLow?: number, cloudCoverMid?: number, cloudCoverHigh?: number}} */
+    const out = {};
+    const low = hourly.cloud_cover_low?.[i];
+    const mid = hourly.cloud_cover_mid?.[i];
+    const high = hourly.cloud_cover_high?.[i];
+    if (typeof low === 'number' && Number.isFinite(low)) out.cloudCoverLow = low;
+    if (typeof mid === 'number' && Number.isFinite(mid)) out.cloudCoverMid = mid;
+    if (typeof high === 'number' && Number.isFinite(high)) out.cloudCoverHigh = high;
+    return out;
+}
 
 // DayData -> global TimelineDayData (src/types.d.ts)
 // HourlyData -> global TimelineHourlyPoint (src/types.d.ts)
@@ -101,7 +123,7 @@ export class TimelineData {
             start_date: startStr,
             end_date: endStr,
             daily: 'temperature_2m_max,temperature_2m_min,temperature_2m_mean,weather_code,precipitation_sum',
-            hourly: 'temperature_2m,weather_code,cloud_cover,wind_speed_10m,precipitation,relative_humidity_2m,pressure_msl',
+            hourly: `temperature_2m,weather_code,cloud_cover,wind_speed_10m,precipitation,relative_humidity_2m,pressure_msl,${TIMELINE_CLOUD_LAYERS}`,
             timezone: 'auto'
         });
 
@@ -141,7 +163,7 @@ export class TimelineData {
             forecast_days: days,
             past_days: 10, // Include past forecast data for comparison
             daily: 'temperature_2m_max,temperature_2m_min,temperature_2m_mean,weather_code,precipitation_sum',
-            hourly: 'temperature_2m,weather_code,cloud_cover,wind_speed_10m,precipitation,relative_humidity_2m,pressure_msl',
+            hourly: `temperature_2m,weather_code,cloud_cover,wind_speed_10m,precipitation,relative_humidity_2m,pressure_msl,${TIMELINE_CLOUD_LAYERS}`,
             timezone: 'auto'
         });
 
@@ -416,7 +438,9 @@ export class TimelineData {
             condition: this.simplifyWeatherCondition(weatherCode),
             hourly,
             humidityAvg,
-            pressureAvg
+            pressureAvg,
+            // Measured low / mid / high split (#194); null for rows without it.
+            cloudLayers: meanCloudLayers(hourly)
             // Prediction and accuracy may be added by enrichWithAccuracy() when real archived forecast data is available
         };
     }
@@ -445,7 +469,8 @@ export class TimelineData {
                     windSpeed: hourlyData.wind_speed_10m?.[i] ?? 0,
                     precipitation: hourlyData.precipitation?.[i] ?? 0,
                     humidity: hourlyData.relative_humidity_2m?.[i] ?? null,
-                    pressure: hourlyData.pressure_msl?.[i] ?? null
+                    pressure: hourlyData.pressure_msl?.[i] ?? null,
+                    ...layerCovers(hourlyData, i)
                 });
             }
         }

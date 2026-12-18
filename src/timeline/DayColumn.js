@@ -7,6 +7,7 @@ import { LOG_DEPTH_FRAGMENT, LOG_DEPTH_FRAGMENT_PARS, LOG_DEPTH_VERTEX, LOG_DEPT
 import * as THREE from 'three';
 import {
     AccuracyRing,
+    CloudStrata,
     MiniParticleSystem,
     PressureRing,
     TEMP_COLORS,
@@ -70,6 +71,8 @@ export class DayColumn {
         this.pressureRing = null;
         /** @type {TrendIndicator|null} */
         this.trendIndicator = null;
+        /** @type {CloudStrata|null} */
+        this.cloudStrata = null;
         this.lodLevel = 'high';
         this.time = 0;
 
@@ -83,6 +86,7 @@ export class DayColumn {
         this.createWindStreaks();
         this.createTrendIndicator();
         this.createPressureRing();
+        this.createCloudStrata();
         this.createLabel();
         if (this.data.type === 'historical' && this.data.accuracy) {
             this.createAccuracyRing();
@@ -360,6 +364,12 @@ ${LOG_DEPTH_FRAGMENT}
         );
     }
 
+    /** The measured low / mid / high cloud split as decks around the column (#194). */
+    createCloudStrata() {
+        if (!this.mesh || !this.data.cloudLayers) return;
+        this.cloudStrata = new CloudStrata(this.data.cloudLayers, this.mesh, this.options.radius, this.options.height);
+    }
+
     /**
      * Update detail level based on camera distance
      * @param {number} distance - Distance from camera to column
@@ -412,6 +422,7 @@ ${LOG_DEPTH_FRAGMENT}
         if (this.auraMesh) this.auraMesh.visible = newLOD !== 'low';
         this.trendIndicator?.setVisible(newLOD !== 'low');
         this.pressureRing?.setVisible(newLOD !== 'low');
+        this.cloudStrata?.setVisible(newLOD !== 'low');
         if (this.windMesh) this.windMesh.visible = newLOD !== 'low';
         if (this.labelSprite) this.labelSprite.visible = newLOD !== 'low';
     }
@@ -446,6 +457,7 @@ ${LOG_DEPTH_FRAGMENT}
         // Pressure ring pulse (only animates under low pressure)
         if (this.lodLevel !== 'low') {
             this.pressureRing?.update(delta);
+            this.cloudStrata?.update(delta);
         }
 
         // Wind streak drift — rotate streaks around column
@@ -628,7 +640,8 @@ ${LOG_DEPTH_FRAGMENT}
             accuracy: this.data.accuracy,
             hourly: this.data.hourly,
             humidityAvg: this.data.humidityAvg ?? null,
-            pressureAvg: this.data.pressureAvg ?? null
+            pressureAvg: this.data.pressureAvg ?? null,
+            cloudLayers: this.data.cloudLayers ?? null
         };
     }
 
@@ -658,6 +671,12 @@ ${LOG_DEPTH_FRAGMENT}
         if (this.pressureRing) {
             this.pressureRing.dispose();
             this.pressureRing = null;
+        }
+
+        // Dispose cloud strata
+        if (this.cloudStrata) {
+            this.cloudStrata.dispose();
+            this.cloudStrata = null;
         }
 
         // Dispose aura
