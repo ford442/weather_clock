@@ -392,7 +392,12 @@ export function createTSLOps(tsl) {
         // WGSL) instead of an if/else block. Without it, a sub-expression shared
         // by both operands is first built inside one branch, cached, and then
         // read uninitialised by the other — the lit moon rendered black that way.
-        select: (cond, a, b) => t.uniformFlow(t.select(cond, lift(a), lift(b))),
+        // `.toVar()` then pins the result to an explicit, assigned local: a
+        // uniform-flow select reused by several later expressions was otherwise
+        // cached into a temp whose assignment three r181 never emitted (the rain
+        // kernel's dial height read as garbage on the GPU, caught by the
+        // precipitation parity test).
+        select: (cond, a, b) => t.uniformFlow(t.select(cond, lift(a), lift(b))).toVar(),
         hash: (seed) => t.hash(liftU(seed)),
         uadd: (a, b) => liftU(a).add(liftU(b)),
         umul: (a, b) => liftU(a).mul(t.uint(b >>> 0))

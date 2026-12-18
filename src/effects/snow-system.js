@@ -1,135 +1,149 @@
 import * as THREE from 'three';
-import { getNativeRuntime } from '../native/native-runtime.js';
 import { ResourceManager } from './cloud-resources.js';
 import { ParticleSystemBase } from './particle-base.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
+import { PRECIPITATION_CONFIG, activeParticleCount, windVelocity } from './precipitation/kernels.js';
+import { createCpuParticles, initParticlesCPU, stepSnowCPU } from './precipitation/cpu-executor.js';
+import { isNodeRenderer, precipitationBounds, precipitationSeed } from './precipitation/layout.js';
 
+const SNOW = PRECIPITATION_CONFIG.snow;
+
+/**
+ * Snow for one temporal zone: one physics (`snowStepKernel`), run on the CPU
+ * into a `Points` buffer on WebGL, or as TSL compute drawing billboards on
+ * WebGPU (`initWebGPU()`). See `RainSystem` for the split.
+ *
+ * The swirl is phased by the system's own clock (summed, clamped steps), not
+ * the wall clock, so photos and time-lapse frames replay it.
+ */
 export class SnowSystem extends ParticleSystemBase {
     /**
-     * @param {THREE.Scene} scene
+     * @param {THREE.Object3D} scene
      * @param {import('../scene-layout.js').SceneZoneBounds|null|undefined} [zone]
      * @param {number} [maxParticles]
+     * @param {import('three/webgpu').WebGPURenderer|null} [renderer]  A node renderer selects the GPU executor.
      */
-    constructor(scene, zone, maxParticles = 1000) {
+    constructor(scene, zone, maxParticles = 1000, renderer = null) {
         super(scene);
         this.currentIntensity = 0;
         this.activeCount = 0;
         this.maxParticles = maxParticles;
         this.zone = zone || SCENE_LAYOUT.zones.current;
         this.volume = SCENE_LAYOUT.volume;
+        this.bounds = precipitationBounds(this.zone);
+        this.seed = precipitationSeed(this.zone, 'snow');
+        this.backend = isNodeRenderer(renderer) ? 'gpu' : 'cpu';
+        /** @type {import('three/webgpu').WebGPURenderer|null} */
+        this.renderer = this.backend === 'gpu' ? /** @type {import('three/webgpu').WebGPURenderer} */ (renderer) : null;
+        /** Seconds of simulated swirl. */
+        this.time = 0;
+        /** @type {import('./precipitation/cpu-executor.js').CpuParticles|null} */
+        this.cpu = null;
+        /** @type {{store: import('./precipitation/gpu-executor.js').GpuParticles, step: any, opacity: {value: number}, color: {value: THREE.Color}, frame: number}|null} */
+        this.gpu = null;
+        /** @type {Promise<void>|null} */
+        this._gpuReady = null;
 
-        this.nativeRuntime = getNativeRuntime();
-        /** @type {{backend: string, positions: Float32Array, velocities: Float32Array, offsets: Float32Array, disposed: boolean, dispose(): void}|null} */
-        this.nativeBuffers = this.nativeRuntime.allocateParticleBuffers(maxParticles, 3);
-        const geometry = new THREE.BufferGeometry();
-        const positions = this.nativeBuffers.positions;
-        const velocities = this.nativeBuffers.velocities;
-        const offsets = this.nativeBuffers.offsets;
-
-        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-
-        const material = new THREE.PointsMaterial({
-            color: 0xffffff,
-            size: 0.15,
-            transparent: true,
-            opacity: 0.0,
-            map: ResourceManager.getCloudTexture(),
-            depthWrite: false
-        });
-
-        /** @type {THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>} */
-        this.mesh = new THREE.Points(geometry, material);
-        this.scene.add(this.mesh);
-
-        this.velocities = velocities;
-        this.offsets = offsets;
-
-        const posAttr = this.mesh.geometry.attributes.position.array;
-        const { minY, resetY, minZ, maxZ } = this.volume;
-        for (let i = 0; i < maxParticles; i++) {
-            posAttr[i * 3] = this.zone.minX + Math.random() * (this.zone.maxX - this.zone.minX);
-            posAttr[i * 3 + 1] = minY + Math.random() * (resetY - minY);
-            posAttr[i * 3 + 2] = minZ + Math.random() * (maxZ - minZ);
-
-            this.velocities[i * 3] = 0;
-            this.velocities[i * 3 + 1] = -0.02 - Math.random() * 0.03;
-            this.velocities[i * 3 + 2] = 0;
-
-            this.offsets[i] = Math.random() * 100;
+        if (this.backend === 'cpu') {
+            this.cpu = createCpuParticles(maxParticles, this.seed);
+            initParticlesCPU(this.cpu, 'snow', this.bounds);
+            const geometry = new THREE.BufferGeometry();
+            // The kernel's position buffer is the draw buffer: no copy.
+            geometry.setAttribute('position', new THREE.BufferAttribute(this.cpu.positions, 3));
+            const material = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 0.15,
+                transparent: true,
+                opacity: 0.0,
+                map: ResourceManager.getCloudTexture(),
+                depthWrite: false
+            });
+            // `mesh` stays `any` (ParticleSystemBase): a LineSegments/Points here, an instanced Mesh on WebGPU.
+            this.mesh = new THREE.Points(geometry, material);
+            this.mesh.frustumCulled = false;
+            this.scene.add(this.mesh);
         }
-        this.mesh.visible = true;
+    }
+
+    /**
+     * Build the TSL compute + billboards. No-op on the CPU path; safe to call
+     * more than once.
+     * @returns {Promise<void>}
+     */
+    initWebGPU() {
+        if (this.backend !== 'gpu') return Promise.resolve();
+        this._gpuReady ??= this._initGpu();
+        return this._gpuReady;
+    }
+
+    async _initGpu() {
+        const renderer = /** @type {import('three/webgpu').WebGPURenderer} */ (this.renderer);
+        const ex = await import('./precipitation/gpu-executor.js');
+        const store = ex.createGpuParticles(this.maxParticles, this.seed);
+        const step = ex.buildSnowStepCompute(store, this.bounds);
+        const { mesh, opacity, color } = ex.buildSnowMesh(store);
+        this.gpu = { store, step, opacity, color, frame: 0 };
+        this.mesh = mesh;
+        this.scene.add(mesh);
+        renderer.compute(ex.buildInitCompute(store, 'snow', this.bounds));
     }
 
     /**
      * @param {number} delta seconds
-     * @param {number} windSpeed
+     * @param {number} windSpeed km/h
      * @param {number} windDir degrees the wind is coming from
      * @param {number} intensity
      * @param {THREE.Color|null|undefined} [lightColor]
      */
     update(delta, windSpeed, windDir, intensity, lightColor) {
+        if (!this.mesh) return;
         if (lightColor) {
-            this.mesh.material.color.copy(lightColor);
+            if (this.gpu) this.gpu.color.value.copy(lightColor);
+            else this.mesh.material.color.copy(lightColor);
         }
 
-        // Smooth intensity transition (approx 5s)
-        const smoothFactor = Math.min(1.0, delta * 1.0);
-        this.currentIntensity += (intensity - this.currentIntensity) * smoothFactor;
-
-        let targetOp = 0;
-        let activeCount = 0;
-
-        if (this.currentIntensity > 0.01) {
-            targetOp = Math.min(0.9, 0.3 + this.currentIntensity * 0.3);
-            activeCount = Math.min(this.maxParticles, Math.floor(this.currentIntensity * 1000));
-            if (activeCount < 50) activeCount = 50;
-            if (activeCount > this.maxParticles) activeCount = this.maxParticles;
-        }
-
-        const opacity = this.updateOpacity(delta, targetOp);
+        this.currentIntensity += (intensity - this.currentIntensity) * Math.min(1, delta);
+        const activeCount = activeParticleCount(this.currentIntensity, this.maxParticles);
+        const targetOpacity = activeCount
+            ? Math.min(SNOW.maxOpacity, SNOW.opacityBase + this.currentIntensity * SNOW.opacityGain)
+            : 0;
+        const opacity = this.updateOpacity(delta, targetOpacity);
         this.activeCount = activeCount;
-        this.mesh.material.opacity = opacity;
+        if (this.gpu) this.gpu.opacity.value = opacity;
+        else this.mesh.material.opacity = opacity;
 
-        if (opacity <= 0.01) {
+        if (opacity <= 0.01 || activeCount === 0) {
             this.mesh.visible = false;
             return;
         }
         this.mesh.visible = true;
-        this.mesh.geometry.setDrawRange(0, activeCount);
 
-        const positions = this.mesh.geometry.attributes.position.array;
-        const time = Date.now() * 0.001;
-
-        const rad = ((90 - windDir) * Math.PI) / 180;
-        const speedScale = 0.002;
-        const wX = Math.cos(rad) * windSpeed * speedScale;
-        const wZ = -Math.sin(rad) * windSpeed * speedScale;
-
-        // Only null after dispose(); nothing to step then.
-        const buffers = this.nativeBuffers;
-        if (!buffers) return;
-        this.nativeRuntime.stepParticles(buffers, activeCount, wX, wZ, delta, {
-            mode: 0,
-            minX: this.zone.minX,
-            maxX: this.zone.maxX,
-            minZ: this.volume.minZ,
-            maxZ: this.volume.maxZ,
-            time
-        });
-
-        for (let i = 0; i < activeCount; i++) {
-            const i3 = i * 3;
-            if (positions[i3 + 1] < this.volume.minY) {
-                positions[i3 + 1] = this.volume.resetY;
-                positions[i3] = this.zone.minX + Math.random() * (this.zone.maxX - this.zone.minX);
-            }
+        this.time += Math.min(delta, PRECIPITATION_CONFIG.maxStep);
+        const wind = windVelocity(windSpeed, windDir, SNOW.windGain);
+        const gpu = this.gpu;
+        if (gpu) {
+            const { store } = gpu;
+            gpu.frame = (gpu.frame + 1) >>> 0;
+            store.frame.value = gpu.frame;
+            store.dt.value = delta;
+            store.windX.value = wind.x;
+            store.windZ.value = wind.z;
+            store.time.value = this.time;
+            this.mesh.count = activeCount;
+            /** @type {import('three/webgpu').WebGPURenderer} */ (this.renderer).compute(gpu.step);
+            return;
         }
+
+        const cpu = this.cpu;
+        if (!cpu) return;
+        stepSnowCPU(cpu, activeCount, { dt: delta, windX: wind.x, windZ: wind.z, time: this.time }, this.bounds);
+        this.mesh.geometry.setDrawRange(0, activeCount);
         this.mesh.geometry.attributes.position.needsUpdate = true;
     }
 
     dispose() {
         super.dispose();
-        this.nativeBuffers?.dispose?.();
-        this.nativeBuffers = null;
+        this.cpu = null;
+        this.gpu = null;
     }
 }

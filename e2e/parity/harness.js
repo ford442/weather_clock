@@ -15,6 +15,16 @@ import { MOON_SHADING, shadeMoonReference } from '../../src/webgpu/materials/moo
 import { createAuroraMaterial, buildAuroraMaterialWebGPU } from '../../src/webgpu/materials/AuroraMaterial.js';
 import { auroraKernel } from '../../src/webgpu/materials/sky-kernels.js';
 import { createJSOps } from '../../src/webgpu/kernel-ops.js';
+import {
+    createCpuParticles,
+    createCpuSplashes,
+    initParticlesCPU,
+    stepRainCPU,
+    stepSnowCPU,
+    stepSplashCPU
+} from '../../src/effects/precipitation/cpu-executor.js';
+import { PRECIPITATION_CONFIG } from '../../src/effects/precipitation/kernels.js';
+import { SUNDIAL_COLLIDER, precipitationBounds } from '../../src/effects/precipitation/layout.js';
 
 const SIZE = 96;
 const CAMERA_Z = 5;
@@ -353,8 +363,164 @@ async function aurora() {
     };
 }
 
+/**
+ * Read a vec3/float storage array back as tightly packed floats (WGSL pads
+ * vec3 elements to 16 bytes).
+ * @param {any} renderer
+ * @param {any} storage  instancedArray node
+ * @param {number} count
+ * @param {number} itemSize
+ */
+async function readStorage(renderer, storage, count, itemSize) {
+    const raw = new Float32Array(await renderer.getArrayBufferAsync(storage.value));
+    const stride = raw.length / count;
+    const out = new Float32Array(count * itemSize);
+    for (let i = 0; i < count; i++) for (let c = 0; c < itemSize; c++) out[i * itemSize + c] = raw[i * stride + c];
+    return out;
+}
+
+/**
+ * @param {Float32Array} a
+ * @param {Float32Array} b
+ * @param {number} itemSize
+ * @param {number} tolerance  Per-component; a particle beyond it counts as diverged.
+ */
+function compareParticles(a, b, itemSize, tolerance) {
+    let diverged = 0;
+    let maxAbs = 0;
+    const count = a.length / itemSize;
+    for (let i = 0; i < count; i++) {
+        let worst = 0;
+        for (let c = 0; c < itemSize; c++) worst = Math.max(worst, Math.abs(a[i * itemSize + c] - b[i * itemSize + c]));
+        if (worst > tolerance) diverged++;
+        else maxAbs = Math.max(maxAbs, worst);
+    }
+    return { count, diverged, divergedFraction: diverged / count, maxAbsAgreeing: maxAbs };
+}
+
+const PRECIP_COUNT = 4096;
+const PRECIP_SPLASHES = 512;
+const PRECIP_STEPS = 240;
+const PRECIP_DT = 1 / 60;
+
+/**
+ * Run the precipitation kernels on both executors from the same seed and
+ * compare state: the TSL compute on WebGPU and the JS loop the WebGL path uses.
+ */
+async function precipitation() {
+    const [webgpu, ex] = await Promise.all([
+        import('three/webgpu'),
+        import('../../src/effects/precipitation/gpu-executor.js')
+    ]);
+    const renderer = new webgpu.WebGPURenderer();
+    await renderer.init();
+    const bounds = precipitationBounds({ minX: -4, maxX: 4 });
+    const wind = { windX: 2.5, windZ: -1.5 };
+    const results = {};
+
+    // Rain + splashes.
+    {
+        const gpu = ex.createGpuParticles(PRECIP_COUNT, 0xc0ffee);
+        const gpuSplash = ex.createGpuSplashes(PRECIP_SPLASHES, PRECIPITATION_CONFIG.splash.parkedY);
+        renderer.compute(gpuSplash.init);
+        renderer.compute(ex.buildInitCompute(gpu, 'rain', bounds));
+        const step = ex.buildRainStepCompute(
+            gpu,
+            bounds,
+            SUNDIAL_COLLIDER,
+            gpuSplash,
+            PRECIPITATION_CONFIG.rain.splashLift
+        );
+        const cpu = createCpuParticles(PRECIP_COUNT, 0xc0ffee);
+        initParticlesCPU(cpu, 'rain', bounds);
+        const cpuSplash = createCpuSplashes(PRECIP_SPLASHES, PRECIPITATION_CONFIG.splash.parkedY);
+        let cpuHits = 0;
+        const firstStep = {};
+        for (let f = 1; f <= PRECIP_STEPS; f++) {
+            gpu.frame.value = f;
+            gpu.dt.value = PRECIP_DT;
+            gpu.windX.value = wind.windX;
+            gpu.windZ.value = wind.windZ;
+            gpuSplash.dt.value = PRECIP_DT;
+            renderer.compute(step);
+            renderer.compute(gpuSplash.step);
+            stepRainCPU(cpu, PRECIP_COUNT, { dt: PRECIP_DT, ...wind }, bounds, SUNDIAL_COLLIDER, (i, x, y, z) => {
+                const slot = i % PRECIP_SPLASHES;
+                cpuSplash.positions[slot * 3] = x;
+                cpuSplash.positions[slot * 3 + 1] = y + PRECIPITATION_CONFIG.rain.splashLift;
+                cpuSplash.positions[slot * 3 + 2] = z;
+                cpuSplash.life[slot] = 1;
+                cpuHits++;
+            });
+            stepSplashCPU(cpuSplash.positions, cpuSplash.life, PRECIP_DT);
+            if (f === 1) {
+                Object.assign(
+                    firstStep,
+                    compareParticles(
+                        await readStorage(renderer, gpu.positions, PRECIP_COUNT, 3),
+                        cpu.positions,
+                        3,
+                        1e-3
+                    )
+                );
+            }
+        }
+        const gpuLife = await readStorage(renderer, gpuSplash.life, PRECIP_SPLASHES, 1);
+        const live = (/** @type {Float32Array} */ life) => life.reduce((n, l) => n + (l > 0 ? 1 : 0), 0);
+        results.rain = {
+            firstStep,
+            positions: compareParticles(
+                await readStorage(renderer, gpu.positions, PRECIP_COUNT, 3),
+                cpu.positions,
+                3,
+                1e-3
+            ),
+            velocities: compareParticles(
+                await readStorage(renderer, gpu.velocities, PRECIP_COUNT, 3),
+                cpu.velocities,
+                3,
+                1e-3
+            ),
+            splashLife: compareParticles(gpuLife, cpuSplash.life, 1, 1e-3),
+            liveSplashes: { gpu: live(gpuLife), cpu: live(cpuSplash.life) },
+            cpuHits
+        };
+    }
+
+    // Snow.
+    {
+        const gpu = ex.createGpuParticles(PRECIP_COUNT, 0x5eed);
+        renderer.compute(ex.buildInitCompute(gpu, 'snow', bounds));
+        const step = ex.buildSnowStepCompute(gpu, bounds);
+        const cpu = createCpuParticles(PRECIP_COUNT, 0x5eed);
+        initParticlesCPU(cpu, 'snow', bounds);
+        let time = 0;
+        for (let f = 1; f <= PRECIP_STEPS; f++) {
+            time += PRECIP_DT;
+            gpu.frame.value = f;
+            gpu.dt.value = PRECIP_DT;
+            gpu.windX.value = wind.windX;
+            gpu.windZ.value = wind.windZ;
+            gpu.time.value = time;
+            renderer.compute(step);
+            stepSnowCPU(cpu, PRECIP_COUNT, { dt: PRECIP_DT, ...wind, time }, bounds);
+        }
+        results.snow = {
+            positions: compareParticles(
+                await readStorage(renderer, gpu.positions, PRECIP_COUNT, 3),
+                cpu.positions,
+                3,
+                1e-3
+            )
+        };
+    }
+    renderer.dispose();
+    return results;
+}
+
 window.parity = {
     moon,
+    precipitation,
     moonGrain,
     aurora,
     size: SIZE,

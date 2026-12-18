@@ -18,15 +18,41 @@ import { SplashSystem } from '../effects/splash-system.js';
  */
 describe('WebGPU particle architecture', () => {
     it('keeps rain and splash materials WebGL-only', () => {
-        // TSL compute (gpu-rain-system / gpu-splash-system) is the canonical WebGPU
-        // particle path; these must not grow parallel WebGPU material adapters.
+        // On WebGPU the precipitation classes draw with node materials built by
+        // effects/precipitation/gpu-executor.js; these must not grow parallel adapters.
         expect(RainMaterial.createRainMaterialWebGPU).toBeUndefined();
         expect(SplashMaterial.createSplashMaterialWebGPU).toBeUndefined();
     });
 
-    it('leaves the WebGL particle classes without a WebGPU swap', () => {
-        expect(RainSystem.prototype.initWebGPU).toBeUndefined();
-        expect(SplashSystem.prototype.initWebGPU).toBeUndefined();
+    it('has one class per precipitation feature, with a WebGPU executor behind initWebGPU()', async () => {
+        expect(typeof RainSystem.prototype.initWebGPU).toBe('function');
+        expect(typeof SplashSystem.prototype.initWebGPU).toBe('function');
+        // Without a node renderer they stay on the CPU executor and initWebGPU is a no-op.
+        const scene = new THREE.Scene();
+        const rain = new RainSystem(scene, undefined, 8);
+        await rain.initWebGPU();
+        expect(rain.backend).toBe('cpu');
+        expect(rain.gpu).toBeNull();
+        rain.dispose();
+    });
+
+    it('builds the precipitation compute graphs from the shared kernels', async () => {
+        const ex = await import('../effects/precipitation/gpu-executor.js');
+        const { precipitationBounds, SUNDIAL_COLLIDER } = await import('../effects/precipitation/layout.js');
+        const bounds = precipitationBounds({ minX: -4, maxX: 4 });
+        const store = ex.createGpuParticles(16, 7);
+        const splashes = ex.createGpuSplashes(8, -100);
+        for (const node of [
+            ex.buildInitCompute(store, 'rain', bounds),
+            ex.buildInitCompute(store, 'snow', bounds),
+            ex.buildRainStepCompute(store, bounds, SUNDIAL_COLLIDER, splashes, 0.02),
+            ex.buildSnowStepCompute(store, bounds),
+            splashes.step
+        ]) {
+            expect(node.isComputeNode).toBe(true);
+        }
+        expect(ex.buildRainMesh(store).mesh.material.opacityNode).toBeTruthy();
+        expect(ex.buildSplashMesh(splashes).mesh.count).toBe(8);
     });
 });
 

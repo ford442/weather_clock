@@ -56,3 +56,20 @@ test('aurora: rays, hem and colour ramp match across backends', async ({ page })
     expect(r.webglVsReference.meanAbs).toBeLessThan(1e-3);
     expect(r.webgpuVsReference.maxAbs).toBeLessThan(2e-3);
 });
+
+test('precipitation: the TSL compute and the CPU executor step the same particles', async ({ page }) => {
+    await openHarness(page);
+    const r = await page.evaluate(() => window.parity.precipitation());
+    // One step from the same seed: same hash, same respawns, f32 vs f64 rounding only.
+    expect(r.rain.firstStep.diverged).toBe(0);
+    expect(r.rain.firstStep.maxAbsAgreeing).toBeLessThan(1e-4);
+    // Four simulated seconds later the f32 GPU and the f64-math CPU still agree
+    // (a drop within an ulp of the dial could in principle flip its respawn).
+    expect(r.rain.positions.divergedFraction).toBeLessThan(0.002);
+    expect(r.rain.velocities.divergedFraction).toBeLessThan(0.002);
+    expect(r.rain.cpuHits).toBeGreaterThan(100);
+    expect(r.rain.splashLife.divergedFraction).toBeLessThan(0.01);
+    expect(Math.abs(r.rain.liveSplashes.gpu - r.rain.liveSplashes.cpu)).toBeLessThanOrEqual(2);
+    // The swirl is sin() of a phase up to ~20 rad, which f32 rounds a little.
+    expect(r.snow.positions.divergedFraction).toBeLessThan(0.005);
+});
