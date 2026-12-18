@@ -53,6 +53,8 @@ import { SCENE_LAYOUT } from '../scene-layout.js';
  * @property {import('three').ToneMapping} toneMapping
  * @property {number} toneMappingExposure
  * @property {import('three').ShadowMapType} shadowMapType
+ * @property {number} [pixelRatioCap] The quality tier's render pixel-ratio cap; the AA policy keys on
+ *     `min(devicePixelRatio, pixelRatioCap)`, the ratio the canvas is actually drawn at.
  */
 
 export const DEFAULT_OPTIONS = Object.freeze(
@@ -232,7 +234,8 @@ function applySharedRendererState(renderer, options) {
  *   powerPreference: 'high-performance'|'low-power',
  *   antialias: boolean,
  *   postAA: boolean,
- *   reason: string
+ *   reason: string,
+ *   aaOverride?: 'msaa'|'fxaa'|null
  * }} ContextPolicy
  */
 
@@ -249,18 +252,46 @@ export const CONTEXT_POLICY_CONFIG = Object.freeze({
  * - `powerPreference`: a kiosk (wall display, plugged in) asks for the
  *   high-performance GPU; a laptop or phone running on battery asks for
  *   low-power; anything else keeps high-performance.
- * - `antialias`: on high-DPR screens the post chain runs FXAA on the final
+ * - `antialias`: where the canvas is drawn at ≥ 2× (device DPR, capped by the
+ *   quality tier's `pixelRatioCap`) the post chain runs FXAA on the final
  *   image, so MSAA on top would pay twice (multisampled targets are expensive
- *   at 3× DPR on mobile). Lower-DPR screens keep MSAA and skip FXAA.
+ *   at 3× DPR on mobile). Below that MSAA stays and FXAA is skipped. Measured
+ *   on both backends (docs/WEBGPU_ARCHITECTURE.md, "Context options").
  *
- * @param {{devicePixelRatio?: number, kiosk?: boolean, discharging?: boolean|null}} device
+ * `aa` (from `?aa=`) pins MSAA or FXAA regardless of DPR.
+ *
+ * @param {{devicePixelRatio?: number, pixelRatioCap?: number, kiosk?: boolean, discharging?: boolean|null, aa?: 'msaa'|'fxaa'|null}} device
  * @returns {ContextPolicy}
  */
-export function resolveContextPolicy({ devicePixelRatio = 1, kiosk = false, discharging = null } = {}) {
+export function resolveContextPolicy({
+    devicePixelRatio = 1,
+    pixelRatioCap = Infinity,
+    kiosk = false,
+    discharging = null,
+    aa = null
+} = {}) {
     const powerPreference = !kiosk && discharging === true ? 'low-power' : 'high-performance';
-    const postAA = devicePixelRatio >= CONTEXT_POLICY_CONFIG.postAAMinDpr;
+    // Key on the ratio the canvas is drawn at: a DPR-3 phone on a tier capped
+    // at 1× has 1× pixels, which need MSAA, not FXAA.
+    const renderRatio = Math.min(devicePixelRatio, pixelRatioCap);
+    const postAA = aa ? aa === 'fxaa' : renderRatio >= CONTEXT_POLICY_CONFIG.postAAMinDpr;
     const reason = kiosk ? 'kiosk' : discharging === true ? 'battery' : discharging === false ? 'charging' : 'default';
-    return { powerPreference, antialias: !postAA, postAA, reason };
+    return { powerPreference, antialias: !postAA, postAA, reason, aaOverride: aa };
+}
+
+/**
+ * `?aa=msaa|fxaa` pins the anti-aliasing choice, for measuring one against the
+ * other at the same DPR (see docs/WEBGPU_ARCHITECTURE.md, "Context options").
+ * @returns {'msaa'|'fxaa'|null}
+ */
+function readAntialiasOverride() {
+    if (typeof window === 'undefined') return null;
+    try {
+        const aa = new URLSearchParams(window.location.search).get('aa');
+        return aa === 'msaa' || aa === 'fxaa' ? aa : null;
+    } catch {
+        return null;
+    }
 }
 
 /**
@@ -313,8 +344,10 @@ export function getContextPolicy() {
 export async function createRenderer(canvasContainer, userOptions = {}) {
     const policy = resolveContextPolicy({
         devicePixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
+        pixelRatioCap: userOptions.pixelRatioCap,
         kiosk: isKioskLaunch(),
-        discharging: await readBatteryDischarging()
+        discharging: await readBatteryDischarging(),
+        aa: readAntialiasOverride()
     });
     // Explicit options from the caller still win over the device policy.
     lastContextPolicy = {

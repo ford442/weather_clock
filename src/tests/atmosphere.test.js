@@ -237,6 +237,45 @@ describe('AtmosphereLUT WebGL backend', () => {
     });
 });
 
+describe('LUT storage precision (#193: no float32-filterable needed)', () => {
+    it('half-float LUTs stay far below one 8-bit display step', () => {
+        // Both backends store the LUTs as rgba16float, which core WebGPU and
+        // WebGL 2 filter without any extension. Round the baked table through
+        // f16 exactly as the GPU stores it and compare bilinear lookups.
+        const smoky = getAtmosphereParams({ aerosolOpticalDepth: 0.6, dust: 40 });
+        let worst = 0;
+        for (const params of [P, smoky]) {
+            const table = buildTransmittanceTable(params);
+            const half = {
+                ...table,
+                data: table.data.map((v) => THREE.DataUtils.fromHalfFloat(THREE.DataUtils.toHalfFloat(v)))
+            };
+            for (let a = 0; a <= 10; a += 2.5) {
+                for (let mu = -0.1; mu <= 1; mu += 0.05) {
+                    const f32 = lookupTransmittance(table, a, mu);
+                    const f16 = lookupTransmittance(half, a, mu);
+                    for (let c = 0; c < 3; c++) worst = Math.max(worst, Math.abs(f32[c] - f16[c]));
+                }
+            }
+        }
+        // f16 keeps 11 significant bits: ≤ 2^-11 on values ≤ 1, 8× under 1/255.
+        expect(worst).toBeLessThan(1 / 255 / 4);
+    });
+
+    it('keeps every LUT target half-float on both backends', async () => {
+        const gl = await new AtmosphereLUT(mockWebGLRenderer()).init();
+        for (const target of Object.values(gl._gl?.targets ?? {})) {
+            expect(/** @type {any} */ (target).texture.type).toBe(THREE.HalfFloatType);
+        }
+        gl.dispose();
+        const gpu = await new AtmosphereLUT({ compute: vi.fn() }, { isWebGPU: true }).init();
+        for (const texture of Object.values(gpu._gpu.textures)) {
+            expect(/** @type {any} */ (texture).type).toBe(THREE.HalfFloatType);
+        }
+        gpu.dispose();
+    });
+});
+
 describe('AtmosphereLUT WebGPU backend', () => {
     it('builds TSL compute passes into storage textures and a node sky material', async () => {
         const renderer = { compute: vi.fn() };
