@@ -4,9 +4,12 @@ import { buildCaptionLines, compositeCaption } from './caption.js';
 import { shareOrDownload } from './share.js';
 import { t } from '../i18n/strings.js';
 
-/** Read caption inputs from the live UI, with localStorage as location fallback. */
+/**
+ * Read caption inputs from the live UI, with localStorage as location fallback.
+ * @param {AppState} state
+ */
 function readCaptionContext(state) {
-    const elementText = (id) => document.getElementById(id)?.textContent?.trim() || '';
+    const elementText = (/** @type {string} */ id) => document.getElementById(id)?.textContent?.trim() || '';
     let locationName = elementText('location');
     // Ignore transient status strings shown in the location slot.
     if (/detecting|loading|retrying|updating|unavailable/i.test(locationName)) locationName = '';
@@ -22,8 +25,9 @@ function readCaptionContext(state) {
     };
 }
 
+/** @param {Date} date */
 function formatTimestamp(date) {
-    const pad = (n) => String(n).padStart(2, '0');
+    const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
     return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}`;
 }
 

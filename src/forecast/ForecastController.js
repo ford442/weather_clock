@@ -11,7 +11,12 @@
 import { TimelineData } from '../timeline/TimelineData.js';
 
 export class ForecastController {
-    /** @param {import('../weather.js').WeatherService|null} [weatherService] */
+    /**
+     * @param {import('three').Scene|null} scene
+     * @param {import('three').Camera|null} camera
+     * @param {import('three').WebGLRenderer|import('three/webgpu').WebGPURenderer|null} renderer
+     * @param {import('../weather.js').WeatherService|null} [weatherService]
+     */
     constructor(scene, camera, renderer, weatherService = null) {
         this.scene = scene;
         this.camera = camera;
@@ -19,14 +24,18 @@ export class ForecastController {
         this.weatherService = weatherService;
 
         this.timelineData = new TimelineData();
-        this.days = []; // DayData[] (next 10)
+        /** @type {Array<DailyForecastDay|TimelineDayData>} next 10 days */
+        this.days = [];
         this.focusedIndex = 0; // which day is expanded in main view
         this.vignetteHour = 12; // 0-23.99 for scrubber
         this.isPlayingDay = false;
         this.playHoursPerSecond = 0.75;
 
-        this.onDayFocus = null; // (index, dayData, repDate) => void
+        /** @type {((index: number, dayData: DailyForecastDay|TimelineDayData, repDate: Date|null) => void)|null} */
+        this.onDayFocus = null;
+        /** @type {((days: Array<DailyForecastDay|TimelineDayData>) => void)|null} */
         this.onDataLoaded = null;
+        /** @type {((hour: number) => void)|null} */
         this.onHourChange = null;
 
         this.isVisible = false;
@@ -35,7 +44,11 @@ export class ForecastController {
         this.loadError = null;
     }
 
-    /** @param {DailyForecastDay[]|null} [prefetchedDaily] */
+    /**
+     * @param {number} lat
+     * @param {number} lon
+     * @param {DailyForecastDay[]|null} [prefetchedDaily]
+     */
     async loadData(lat, lon, prefetchedDaily = null) {
         if (this.isLoading) return;
         this.isLoading = true;
@@ -63,11 +76,13 @@ export class ForecastController {
         return this.days;
     }
 
+    /** @param {boolean} visible */
     setVisible(visible) {
         this.isVisible = visible;
         // 3D group (if we later add dedicated forecast objects) would live here
     }
 
+    /** @param {number} index */
     focusDay(index) {
         if (!this.days[index]) return;
         this.focusedIndex = index;
@@ -76,9 +91,15 @@ export class ForecastController {
         // implementation falls back to `this.latitude`/`this.longitude` via `??` when omitted
         // (see weather.js) — cast to satisfy the declared signature without changing this call.
         const noLatLon = /** @type {number} */ (/** @type {unknown} */ (undefined));
+        // The service path loads DailyForecastDay rows, the timeline path TimelineDayData rows
+        // (see loadData), so the casts below follow whichever branch produced `this.days`.
         const repDate = this.weatherService
-            ? this.weatherService.getDailyForecastRepresentativeTime(day, noLatLon, noLatLon)
-            : this.timelineData.getRepresentativeTimeForDay(day);
+            ? this.weatherService.getDailyForecastRepresentativeTime(
+                  /** @type {DailyForecastDay} */ (day),
+                  noLatLon,
+                  noLatLon
+              )
+            : this.timelineData.getRepresentativeTimeForDay(/** @type {TimelineDayData} */ (day));
         if (this.onDayFocus) {
             this.onDayFocus(index, day, repDate);
         }
@@ -93,6 +114,7 @@ export class ForecastController {
         return base;
     }
 
+    /** @param {number} hour */
     setVignetteHour(hour) {
         this.vignetteHour = Math.max(0, Math.min(23.99, hour));
         if (this.onHourChange) this.onHourChange(this.vignetteHour);
@@ -103,6 +125,7 @@ export class ForecastController {
         return this.isPlayingDay;
     }
 
+    /** @param {number} delta */
     update(delta) {
         if (!this.isPlayingDay) return;
         const nextHour = this.vignetteHour + delta * this.playHoursPerSecond;

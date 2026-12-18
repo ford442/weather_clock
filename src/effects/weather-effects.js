@@ -13,10 +13,22 @@ import { TemporalBand } from './temporal-band.js';
 import { computeTemporalNarrative } from '../temporal-narrative.js';
 import { getHumidityHaze } from '../moisture-pressure.js';
 
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ */
 function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
 }
 
+/**
+ * @param {number} code WMO weather code
+ * @param {number} rainIntensity
+ * @param {number} snowIntensity
+ * @returns {PrecipitationType}
+ */
 function inferPrecipType(code, rainIntensity, snowIntensity) {
     if (snowIntensity > rainIntensity && snowIntensity > 0.01) return 'snow';
     if (rainIntensity > 0.01) return 'rain';
@@ -69,6 +81,12 @@ export function buildWeatherEffectConfig(weatherSnap = {}, quality = 'focused') 
     };
 }
 
+/**
+ * @param {EffectQuality} quality
+ * @param {boolean} [isWebGPU]
+ * @param {number} [divisor]
+ * @returns {{rain: number, snow: number}}
+ */
 export function getPrecipitationParticleBudget(quality, isWebGPU = false, divisor = 1) {
     const gpuHighMultiplier = isWebGPU && quality === 'high' ? 5 : 1;
     return {
@@ -77,13 +95,68 @@ export function getPrecipitationParticleBudget(quality, isWebGPU = false, diviso
     };
 }
 
+/**
+ * Anything the coordinator can dispose / hide / lazily upgrade to WebGPU.
+ * @typedef {Object} EffectSystemLike
+ * @property {() => void} [dispose]
+ * @property {(visible: boolean) => void} [setVisible]
+ * @property {() => (Promise<void>|void)} [initWebGPU]
+ */
+
+/**
+ * Splash pool: the WebGL `SplashSystem` or the WebGPU `GPUSplashSystem`.
+ * @typedef {EffectSystemLike & {
+ *   maxParticles?: number,
+ *   mesh?: {geometry?: {attributes?: {life?: {count?: number}}}}|null,
+ *   spawnSplash(pos: THREE.Vector3): void,
+ *   update(lightColor?: THREE.Color|null, delta?: number): void
+ * }} SplashLike
+ */
+
+/**
+ * Rain: the WebGL `RainSystem` or the WebGPU `GPURainSystem`.
+ * @typedef {EffectSystemLike & {
+ *   maxParticles?: number,
+ *   activeCount?: number,
+ *   setSplashSystem?(system: SplashLike): void,
+ *   update(delta: number, windSpeed: number, windDir: number, intensity: number, raycaster: THREE.Raycaster|null, sundialGroup: THREE.Object3D|null, spawnSplash: ((pos: THREE.Vector3) => void)|null, lightColor?: THREE.Color|null): void
+ * }} RainLike
+ */
+
+/**
+ * Snow: the WebGL `SnowSystem` or the WebGPU `GPUSnowSystem`.
+ * @typedef {EffectSystemLike & {
+ *   maxParticles?: number,
+ *   activeCount?: number,
+ *   update(delta: number, windSpeed: number, windDir: number, intensity: number, lightColor?: THREE.Color|null): void
+ * }} SnowLike
+ */
+
+/**
+ * The optional light/sun/moon colour+position tail every `CloudSystem.update()` takes.
+ * @typedef {[THREE.Color|undefined, THREE.Vector3|undefined, THREE.Vector3|undefined, THREE.Color|undefined, THREE.Color|undefined]} CloudColorArgs
+ */
+
+/**
+ * Per-zone values pulled out of a weather snapshot each frame.
+ * @typedef {Object} ZoneEffectInputs
+ * @property {number} rain
+ * @property {number} snow
+ * @property {number} fog
+ * @property {number} cloud
+ * @property {number} wind
+ * @property {number} dir
+ * @property {number} code
+ * @property {number} humidityHaze
+ */
+
 export class WeatherEffects {
     /**
      * @param {THREE.Scene} scene
      * @param {THREE.Group} sundialGroup
      * @param {THREE.Camera} camera
      * @param {EffectQuality} [quality]
-     * @param {{isWebGPU?: boolean, renderer?: THREE.WebGPURenderer|null, gpuClasses?: {SplashSystem: new (...args: any[]) => any, RainSystem: new (...args: any[]) => any, SnowSystem: new (...args: any[]) => any}|null}} [options]
+     * @param {{isWebGPU?: boolean, renderer?: import('three/webgpu').WebGPURenderer|null, gpuClasses?: {SplashSystem: new (...args: any[]) => SplashLike, RainSystem: new (...args: any[]) => RainLike, SnowSystem: new (...args: any[]) => SnowLike}|null}} [options]
      */
     constructor(
         scene,
@@ -108,6 +181,7 @@ export class WeatherEffects {
         this.flashIntensity = 0;
         this._vignetteMode = false;
         this.reducedMotion = false;
+        /** @type {ReturnType<typeof setTimeout>|null} */
         this.lightningTimeoutId = null;
 
         // Pooled lightning light
@@ -122,18 +196,24 @@ export class WeatherEffects {
         this.narrative = null;
 
         // isWebGPU true implies gpuClasses was supplied by the caller.
+        /** @type {SplashLike} */
         this.splashSystem = isWebGPU
             ? new /** @type {NonNullable<typeof gpuClasses>} */ (gpuClasses).SplashSystem(scene, renderer)
             : new SplashSystem(scene);
         this._createQualitySystems(this._particleDivisorFor(quality));
     }
 
+    /**
+     * @param {EffectQuality} quality
+     * @returns {number}
+     */
     _particleDivisorFor(quality) {
         if (quality === 'low') return 3;
         if (quality === 'medium') return 2;
         return 1;
     }
 
+    /** @param {number} divisor */
     _createQualitySystems(divisor) {
         const { rain: rainCount, snow: snowCount } = getPrecipitationParticleBudget(
             this.quality,
@@ -150,9 +230,13 @@ export class WeatherEffects {
 
         // this.isWebGPU true implies this.gpuClasses was supplied by the caller (see constructor).
         const gpuClasses = /** @type {NonNullable<typeof this.gpuClasses>} */ (this.gpuClasses);
+        /** @type {new (...args: any[]) => RainLike} */
         const RainClass = this.isWebGPU ? gpuClasses.RainSystem : RainSystem;
+        /** @type {new (...args: any[]) => SnowLike} */
         const SnowClass = this.isWebGPU ? gpuClasses.SnowSystem : SnowSystem;
+        /** @type {RainLike} */
         this.pastRain = new RainClass(this.scene, pastZone, rainCount, this.renderer);
+        /** @type {SnowLike} */
         this.pastSnow = new SnowClass(this.scene, pastZone, snowCount, this.renderer);
         /** @type {CloudSystem} */
         this.pastCumulus = new CloudSystem(this.scene, this.camera, pastZone, cumulusCount, 'cumulus');
@@ -165,7 +249,9 @@ export class WeatherEffects {
         /** @type {FogEffect} */
         this.pastFog = new FogEffect(this.scene, pastZone);
 
+        /** @type {RainLike} */
         this.currRain = new RainClass(this.scene, currZone, rainCount, this.renderer);
+        /** @type {SnowLike} */
         this.currSnow = new SnowClass(this.scene, currZone, snowCount, this.renderer);
         this.currRain.setSplashSystem?.(this.splashSystem);
         /** @type {CloudSystem} */
@@ -181,7 +267,9 @@ export class WeatherEffects {
         /** @type {PollenSystem|null} */
         this.currPollen = pollenCount > 0 ? new PollenSystem(this.scene, currZone, pollenCount) : null;
 
+        /** @type {RainLike} */
         this.futureRain = new RainClass(this.scene, futureZone, rainCount, this.renderer);
+        /** @type {SnowLike} */
         this.futureSnow = new SnowClass(this.scene, futureZone, snowCount, this.renderer);
         /** @type {CloudSystem} */
         this.futureCumulus = new CloudSystem(this.scene, this.camera, futureZone, cumulusCount, 'cumulus');
@@ -194,7 +282,7 @@ export class WeatherEffects {
         /** @type {FogEffect} */
         this.futureFog = new FogEffect(this.scene, futureZone);
 
-        /** @type {any[]} */
+        /** @type {EffectSystemLike[]} */
         this._pastSystems = [
             this.pastRain,
             this.pastSnow,
@@ -204,7 +292,7 @@ export class WeatherEffects {
             this.pastDust,
             this.pastFog
         ];
-        /** @type {any[]} */
+        /** @type {EffectSystemLike[]} */
         this._currSystems = [
             this.currRain,
             this.currSnow,
@@ -214,8 +302,8 @@ export class WeatherEffects {
             this.currDust,
             this.currFog,
             this.currPollen
-        ].filter(Boolean);
-        /** @type {any[]} */
+        ].filter((s) => s !== null);
+        /** @type {EffectSystemLike[]} */
         this._futureSystems = [
             this.futureRain,
             this.futureSnow,
@@ -225,12 +313,17 @@ export class WeatherEffects {
             this.futureDust,
             this.futureFog
         ];
-        /** @type {any[]} */
+        /** @type {EffectSystemLike[]} */
         this._qualitySystems = [...this._pastSystems, ...this._currSystems, ...this._futureSystems];
 
         if (this._vignetteMode) this.setVignetteMode(true);
     }
 
+    /**
+     * @param {EffectQuality} quality
+     * @param {number} [particleDivisor]
+     * @returns {Promise<void>}
+     */
     async setQuality(quality, particleDivisor = this._particleDivisorFor(quality)) {
         if (this.quality === quality) return;
 
@@ -244,6 +337,7 @@ export class WeatherEffects {
         }
     }
 
+    /** @param {boolean} reducedMotion */
     setReducedMotion(reducedMotion) {
         this.reducedMotion = reducedMotion;
         this.starField?.setReducedMotion?.(reducedMotion);
@@ -325,6 +419,7 @@ export class WeatherEffects {
         ]);
     }
 
+    /** @param {EffectSystemLike[]} systems */
     async _initWebGPUSystems(systems) {
         await Promise.all(systems.map((sys) => sys.initWebGPU?.()).filter(Boolean));
     }
@@ -343,6 +438,13 @@ export class WeatherEffects {
      *
      * `humidityHaze` (0..1, see moisture-pressure.js) nudges the split toward flatter
      * stratus and away from puffy cumulus — muggy air reads hazier, not fluffier.
+     * @param {number} code WMO weather code
+     * @param {number} cover Total cloud cover, 0-100
+     * @param {number} [rainIntensity]
+     * @param {number} [snowIntensity]
+     * @param {number} [fogIntensity]
+     * @param {number} [humidityHaze]
+     * @returns {{cumulus: number, stratus: number, cirrus: number}}
      */
     _cloudTypeCovers(code, cover, rainIntensity = 0, snowIntensity = 0, fogIntensity = 0, humidityHaze = 0) {
         // Cirrus: high-altitude ice-crystal wisps appear only in fair/mostly-clear skies
@@ -414,6 +516,17 @@ export class WeatherEffects {
         this.futureCirrus?.setNarrative(narrative.future);
     }
 
+    /**
+     * @param {WeatherSnapshot} past
+     * @param {WeatherSnapshot} current
+     * @param {WeatherSnapshot} forecast
+     * @param {number} [delta]
+     * @param {THREE.Color|null} [lightColor]
+     * @param {THREE.Vector3|null} [sunPos]
+     * @param {THREE.Vector3|null} [moonPos]
+     * @param {THREE.Color|null} [sunColor]
+     * @param {THREE.Color|null} [moonColor]
+     */
     update(past, current, forecast, delta = 0.016, lightColor, sunPos, moonPos, sunColor, moonColor) {
         if (this._vignetteMode) this.setVignetteMode(false);
         if (this.flashIntensity > 0) {
@@ -421,7 +534,7 @@ export class WeatherEffects {
             if (this.flashIntensity < 0) this.flashIntensity = 0;
         }
 
-        const extractData = (data) => {
+        const extractData = (/** @type {WeatherSnapshot} */ data) => {
             const rainVal =
                 data.rainIntensity !== undefined
                     ? data.rainIntensity
@@ -462,7 +575,14 @@ export class WeatherEffects {
         const cCovers = this._cloudTypeCovers(c.code, c.cloud, c.rain, c.snow, c.fog, c.humidityHaze);
         const fCovers = this._cloudTypeCovers(f.code, f.cloud, f.rain, f.snow, f.fog, f.humidityHaze);
 
-        const args = [lightColor, sunPos, moonPos, sunColor, moonColor];
+        /** @type {CloudColorArgs} */
+        const args = [
+            lightColor ?? undefined,
+            sunPos ?? undefined,
+            moonPos ?? undefined,
+            sunColor ?? undefined,
+            moonColor ?? undefined
+        ];
 
         this.pastRain.update(delta, p.wind, p.dir, p.rain, this.raycaster, null, null, lightColor);
         this.pastSnow.update(delta, p.wind, p.dir, p.snow, lightColor);
@@ -557,6 +677,13 @@ export class WeatherEffects {
     /**
      * Update for a single vignette (forecast day focused view).
      * Drives only the "curr" systems centered around 0 for simplicity.
+     * @param {(WeatherSnapshot & {quality?: EffectQuality})|null|undefined} weatherSnap
+     * @param {number} [delta]
+     * @param {THREE.Color|null} [lightColor]
+     * @param {THREE.Vector3|null} [sunPos]
+     * @param {THREE.Vector3|null} [moonPos]
+     * @param {THREE.Color|null} [sunColor]
+     * @param {THREE.Color|null} [moonColor]
      */
     updateVignette(
         weatherSnap,
@@ -596,7 +723,14 @@ export class WeatherEffects {
         );
         this.currSnow.update(delta, wind, dir, snowI, lightColor);
         const covers = this._cloudTypeCovers(code, cCover, rainI, snowI, fogI, humidityHaze);
-        const args = [lightColor, sunPos, moonPos, sunColor, moonColor];
+        /** @type {CloudColorArgs} */
+        const args = [
+            lightColor ?? undefined,
+            sunPos ?? undefined,
+            moonPos ?? undefined,
+            sunColor ?? undefined,
+            moonColor ?? undefined
+        ];
         this.currCumulus.update(delta, wind, covers.cumulus, ...args, code, dir, humidityHaze);
         this.currStratus.update(delta, wind, covers.stratus, ...args, code, dir, humidityHaze);
         this.currCirrus.update(delta, wind, covers.cirrus, ...args, code, dir, humidityHaze);
@@ -614,6 +748,7 @@ export class WeatherEffects {
         this.lightningBolts?.update(delta);
     }
 
+    /** @param {boolean} enabled */
     setVignetteMode(enabled) {
         this._vignetteMode = enabled;
         this.temporalBand?.setVisible(!enabled);
@@ -627,7 +762,11 @@ export class WeatherEffects {
         for (const sys of this._futureSystems) sys?.setVisible?.(!enabled);
     }
 
-    // lightweight helper (mirrors ensure in weather-simulation)
+    /**
+     * Lightweight helper (mirrors ensure in weather-simulation).
+     * @param {WeatherSnapshot|null|undefined} d
+     * @returns {WeatherSnapshot}
+     */
     ensureIntensitiesForSnap(d) {
         if (!d) return {};
         if (d.rainIntensity != null) return d;
@@ -649,7 +788,10 @@ export class WeatherEffects {
     getParticleMetrics() {
         const rain = [this.pastRain, this.currRain, this.futureRain];
         const snow = [this.pastSnow, this.currSnow, this.futureSnow];
-        const sum = (systems, field) => systems.reduce((total, system) => total + (system?.[field] || 0), 0);
+        const sum = (
+            /** @type {Array<RainLike|SnowLike>} */ systems,
+            /** @type {'maxParticles'|'activeCount'} */ field
+        ) => systems.reduce((total, system) => total + (system?.[field] || 0), 0);
         const configuredRain = sum(rain, 'maxParticles');
         const configuredSnow = sum(snow, 'maxParticles');
         const splash =
@@ -685,7 +827,8 @@ export class WeatherEffects {
         if (this.lightningLight) {
             this.scene.remove(this.lightningLight);
             this.lightningLight.dispose?.();
-            this.lightningLight = null;
+            // Nulled so a late call fails loudly; the field is typed non-null for the live path.
+            this.lightningLight = /** @type {THREE.PointLight} */ (/** @type {unknown} */ (null));
         }
     }
 }

@@ -12,8 +12,14 @@ import { FORECAST_PRIMITIVE, FORECAST_PRIMITIVE_CAPACITY, FORECAST_PRIMITIVE_STR
 import { getNativeRuntime } from '../native/native-runtime.js';
 
 const astro = new AstronomyService();
+/** @typedef {ReturnType<typeof getNativeRuntime>} NativeRuntime */
+/** @type {WeakMap<HTMLCanvasElement, {runtime: NativeRuntime, buffer: any}>} */
 const previewBuffers = new WeakMap();
 
+/**
+ * @param {HTMLCanvasElement} canvas
+ * @param {NativeRuntime} runtime
+ */
 function getPreviewBuffer(canvas, runtime) {
     let entry = previewBuffers.get(canvas);
     if (!entry || entry.buffer.disposed || entry.runtime !== runtime) {
@@ -24,12 +30,22 @@ function getPreviewBuffer(canvas, runtime) {
     return entry.buffer;
 }
 
+/** @param {HTMLCanvasElement} canvas */
 export function disposeDailyPreview(canvas) {
     const entry = previewBuffers.get(canvas);
     entry?.buffer.dispose?.();
     previewBuffers.delete(canvas);
 }
 
+/**
+ * @param {HTMLCanvasElement|null|undefined} canvas
+ * @param {DailyForecastDay|TimelineDayData} dayData
+ * @param {Date|null|undefined} repDate
+ * @param {number} [lat]
+ * @param {number} [lon]
+ * @param {number} [timeMs]
+ * @param {NativeRuntime} [runtime]
+ */
 export function renderDailyPreview(
     canvas,
     dayData,
@@ -41,6 +57,7 @@ export function renderDailyPreview(
 ) {
     if (!canvas) return;
     const ctx = canvas.getContext('2d', { alpha: true });
+    if (!ctx) return;
     const w = canvas.width,
         h = canvas.height;
 

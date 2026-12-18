@@ -136,7 +136,7 @@ void main() {
 /**
  * Shared render-state for both backends: inside-out box, drawn first, never
  * touching depth or fog.
- * @param {THREE.Material} material
+ * @param {THREE.Material & {fog?: boolean}} material
  */
 function applySkyRenderState(material) {
     material.side = THREE.BackSide;

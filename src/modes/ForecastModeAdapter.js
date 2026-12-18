@@ -13,7 +13,7 @@ export class ForecastModeAdapter {
         this.modulesPromise = null;
         /** @type {(() => Promise<unknown>)|null} */
         this.prepareScene = null;
-        /** @type {{index: number, day: DailyForecastDay, repDate: Date}|null} */
+        /** @type {{index: number, day: DailyForecastDay|TimelineDayData, repDate: Date|null}|null} */
         this.focusedForecast = null;
     }
 
@@ -60,7 +60,11 @@ export class ForecastModeAdapter {
             this.owner.weatherService
         );
         this.ui = new modules.ForecastUI(container, this.controller);
-        this.controller.onDayFocus = (index, day, repDate) => {
+        this.controller.onDayFocus = (
+            /** @type {number} */ index,
+            /** @type {DailyForecastDay|TimelineDayData} */ day,
+            /** @type {Date|null} */ repDate
+        ) => {
             this.ui?.highlightCard?.(index);
             this.focusedForecast = { index, day, repDate };
             window.dispatchEvent(new CustomEvent('forecastfocus', { detail: { index, day, repDate } }));
@@ -81,7 +85,8 @@ export class ForecastModeAdapter {
         container.style.display = '';
         await this.init(container, modules);
 
-        const location = this.owner.getCurrentLocation();
+        // getCurrentLocation() installs the default location when none is set, so both are numbers here.
+        const location = /** @type {{lat: number, lon: number}} */ (this.owner.getCurrentLocation());
         const prefetchedDaily = this.owner.state?.weatherData?.dailyForecast || null;
         if (!prefetchedDaily?.length) this.ui?.renderLoading?.();
         // init() above guarantees this.controller is set at this point.

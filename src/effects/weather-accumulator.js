@@ -19,6 +19,12 @@ export function createAccumulatorState() {
     };
 }
 
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ */
 function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
 }
@@ -62,10 +68,18 @@ export function integrate(state, weather, simTimeMs) {
     return state;
 }
 
+/**
+ * @param {{snowDepth: number}} state
+ * @returns {number}
+ */
 export function getSnowCoverage(state) {
     return state.snowDepth;
 }
 
+/**
+ * @param {{wetnessRemaining: number}} state
+ * @returns {number}
+ */
 export function getWetness01(state) {
     return state.wetnessRemaining / WETNESS_HOLD_MS;
 }

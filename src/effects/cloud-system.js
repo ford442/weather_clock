@@ -12,9 +12,18 @@ import { SCENE_LAYOUT } from '../scene-layout.js';
 /** World units a cloud may drift beyond its zone before wrapping, for cross-zone continuity. */
 export const CLOUD_ZONE_OVERLAP = 2.2;
 
+/**
+ * @typedef {{x: number, y: number, z: number, scale: number, rotation: number, rotSpeed: number, colorT: number}} CloudPuff
+ * @typedef {{x: number, y: number, z: number, scale: number, indices: number[], puffs: CloudPuff[], floatOffset: number}} CloudInstance
+ */
+
 export class CloudSystem extends ParticleSystemBase {
     /**
-     * @param {string} cloudType  'cumulus' | 'stratus' | 'cirrus'
+     * @param {THREE.Scene} scene
+     * @param {THREE.Camera} camera
+     * @param {import('../scene-layout.js').SceneZoneBounds|null|undefined} zone  Defaults to the whole scene span.
+     * @param {number} [maxClouds]
+     * @param {string} [cloudType]  'cumulus' | 'stratus' | 'cirrus'
      */
     constructor(scene, camera, zone, maxClouds = 12, cloudType = 'cumulus') {
         super(scene);
@@ -36,6 +45,7 @@ export class CloudSystem extends ParticleSystemBase {
         this.narrative = { drift: 0, tint: [1, 1, 1] };
 
         // Puff counts and scale ranges per cloud type
+        /** @type {Record<string, {puffsPerCloud: number, scaleMin: number, scaleMax: number, yMin: number, yRange: number, windMult: number, bobAmp: number}>} */
         const typeConfig = {
             cumulus: {
                 puffsPerCloud: 10,
@@ -72,11 +82,13 @@ export class CloudSystem extends ParticleSystemBase {
 
         const map = ResourceManager.getCloudTexture(cloudType);
         this.map = map;
+        /** @type {THREE.MeshBasicMaterial|import('three/webgpu').MeshBasicNodeMaterial} */
         this.material = createCloudMaterial(map);
         /** @type {Record<string, {value: any}>|null} TSL uniforms, set by initWebGPU(). */
         this.cloudNodeUniforms = null;
 
         const geometry = new THREE.PlaneGeometry(1, 1);
+        /** @type {THREE.InstancedMesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial|import('three/webgpu').MeshBasicNodeMaterial>} */
         this.mesh = new THREE.InstancedMesh(geometry, this.material, this.totalInstances);
         this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
@@ -89,6 +101,7 @@ export class CloudSystem extends ParticleSystemBase {
 
         this.scene.add(this.mesh);
 
+        /** @type {CloudInstance[]} */
         this.clouds = [];
         this.dummy = new THREE.Object3D();
         this.currentWindX = 0;
@@ -141,8 +154,10 @@ export class CloudSystem extends ParticleSystemBase {
         this.clouds.push(cloud);
     }
 
+    /** @returns {CloudPuff[]} */
     _createPuffs() {
         const count = this.puffsPerCloud;
+        /** @type {CloudPuff[]} */
         const puffs = [];
 
         if (this.cloudType === 'cumulus') {
@@ -227,6 +242,19 @@ export class CloudSystem extends ParticleSystemBase {
         return Math.max(0, Math.min(1, Math.min(fromMin, fromMax)));
     }
 
+    /**
+     * @param {number} delta
+     * @param {number} windSpeed
+     * @param {number} cloudCover  Percent, 0-100.
+     * @param {THREE.Color} [lightColor]
+     * @param {THREE.Vector3} [sunPos]
+     * @param {THREE.Vector3} [moonPos]
+     * @param {THREE.Color} [sunColor]
+     * @param {THREE.Color} [moonColor]
+     * @param {number} [weatherCode]
+     * @param {number} [windDir]
+     * @param {number} [humidityHaze]
+     */
     update(
         delta,
         windSpeed,
@@ -334,7 +362,7 @@ export class CloudSystem extends ParticleSystemBase {
 
             const isVisible = i < activeClouds;
 
-            cloud.indices.forEach((idx, j) => {
+            cloud.indices.forEach((/** @type {number} */ idx, /** @type {number} */ j) => {
                 if (isVisible) {
                     const puff = cloud.puffs[j];
                     // Animate puff rotation slowly

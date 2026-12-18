@@ -9,11 +9,10 @@
         "noEmit": true,
         "resolveJsonModule": true,
         "skipLibCheck": true,
-        "strict": false,
-        "strictNullChecks": true,
+        "strict": true,
         "target": "ES2022",
         "types": ["vite/client", "vite-plugin-pwa/client"]
     },
     "include": ["src/**/*.js", "src/**/*.d.ts"],
-    "exclude": ["dist", "src/tests", "src/vendor", "native/dist"]
+    "exclude": ["dist", "src/tests", "src/vendor"]
 }

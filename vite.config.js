@@ -7,13 +7,6 @@ const normalizeId = (id) => id.replaceAll('\\', '/');
 function manualChunks(id) {
     const normalizedId = normalizeId(id);
 
-    if (
-        normalizedId.endsWith('/src/native/browser-benchmark.js') ||
-        normalizedId.endsWith('/src/native/wasm-runtime.js')
-    ) {
-        return 'native-benchmark';
-    }
-
     // Keep the optional renderer out of the WebGL boot graph. Both WebGPU
     // entry points share three.core.js, which remains in the core chunk.
     if (

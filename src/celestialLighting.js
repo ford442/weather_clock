@@ -45,8 +45,14 @@ export const CELESTIAL_CONFIG = {
     reddeningSaturationAirmass: 7
 };
 
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ */
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+/** @param {Date|number|string|null|undefined} date */
 const toMillis = (date) => {
     if (date instanceof Date) return date.getTime();
     if (date == null) return NaN;

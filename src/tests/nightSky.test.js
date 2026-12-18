@@ -483,6 +483,7 @@ describe('night sky layer host', () => {
         const field = new StarField(scene);
         const states = field.getLayerStates();
         expect(states.map((layer) => layer.id)).toEqual([
+            'catalog',
             'constellations',
             'planets',
             'zodiac',
@@ -494,6 +495,7 @@ describe('night sky layer host', () => {
         for (const { id, frame } of states) {
             expect(frame).toBe(id === 'aurora' ? SKY_FRAME.HORIZONTAL : SKY_FRAME.EQUATORIAL);
         }
+        expect(field.catalogStars.parent).toBe(field.skyGroup);
         expect(field.constellationLines.parent).toBe(field.skyGroup);
         expect(field.planetPoints.parent).toBe(field.skyGroup);
         expect(field.zodiac.group.parent).toBe(field.skyGroup);

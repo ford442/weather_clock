@@ -3,9 +3,16 @@ import { MeshBasicNodeMaterial } from 'three/webgpu';
 import { Fn, If, instanceIndex, instancedArray, positionGeometry, uniform, uv, vec2 } from 'three/tsl';
 
 export class GPUSplashSystem {
+    /**
+     * @param {THREE.Object3D} scene
+     * @param {import('three/webgpu').WebGPURenderer|null} renderer
+     * @param {number} [maxParticles]
+     */
     constructor(scene, renderer, maxParticles = 5000) {
         this.scene = scene;
         this.renderer = renderer;
+        /** @type {import('three/webgpu').ComputeNode|null} Compute node, built by initWebGPU(). */
+        this.computeUpdate = null;
         this.maxParticles = maxParticles;
         this.positions = instancedArray(maxParticles, 'vec3');
         this.life = instancedArray(maxParticles, 'float');
@@ -20,19 +27,23 @@ export class GPUSplashSystem {
         material.opacityNode = ring.mul(lifeNode);
         const geometry = new THREE.PlaneGeometry(0.8, 0.8);
         geometry.rotateX(-Math.PI / 2);
-        this.mesh = new THREE.Mesh(geometry, material);
-        this.mesh.count = maxParticles;
-        this.mesh.frustumCulled = false;
-        scene.add(this.mesh);
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.count = maxParticles;
+        mesh.frustumCulled = false;
+        scene.add(mesh);
+        /** @type {THREE.Mesh<THREE.PlaneGeometry, MeshBasicNodeMaterial>|null} */
+        this.mesh = mesh;
     }
 
     async initWebGPU() {
         if (this.computeUpdate || !this.renderer) return;
         const init = Fn(() => {
             const position = this.positions.element(instanceIndex);
-            position.x = 0;
-            position.y = -100;
-            position.z = 0;
+            // TSL swizzle proxies accept plain assignment at runtime; the typings only know `assign()`.
+            const target = /** @type {any} */ (position);
+            target.x = 0;
+            target.y = -100;
+            target.z = 0;
             this.life.element(instanceIndex).assign(0);
         })().compute(this.maxParticles);
         this.computeUpdate = Fn(() => {
@@ -42,7 +53,7 @@ export class GPUSplashSystem {
                 life.subAssign(this.delta.mul(1.8));
                 If(life.lessThanEqual(0), () => {
                     life.assign(0);
-                    position.y = -100;
+                    /** @type {any} */ (position).y = -100;
                 });
             });
         })()
@@ -53,20 +64,27 @@ export class GPUSplashSystem {
 
     spawnSplash() {}
 
+    /**
+     * @param {THREE.Color} [lightColor]
+     * @param {number} [delta]
+     */
     update(lightColor, delta = 0.016) {
         if (lightColor) this.color.value.copy(lightColor);
-        if (!this.computeUpdate) return;
+        if (!this.computeUpdate || !this.renderer) return;
         this.delta.value = delta;
         this.renderer.compute(this.computeUpdate);
     }
 
+    /** @param {boolean} visible */
     setVisible(visible) {
-        this.mesh.visible = visible;
+        if (this.mesh) this.mesh.visible = visible;
     }
     dispose() {
-        this.scene.remove(this.mesh);
-        this.mesh.geometry.dispose();
-        this.mesh.material.dispose();
+        if (this.mesh) {
+            this.scene.remove(this.mesh);
+            this.mesh.geometry.dispose();
+            this.mesh.material.dispose();
+        }
         this.mesh = null;
     }
 }

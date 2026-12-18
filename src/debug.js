@@ -13,7 +13,7 @@ import { getEphemerisClient } from './sky/ephemeris-client.js';
  * Generate debug weather timeline
  * @param {Date} simulationTime - Current simulation time
  * @param {number} weatherCode - Weather code to use (or -1 for dynamic)
- * @returns {Array} Timeline of debug weather data
+ * @returns {WeatherSnapshot[]} Timeline of debug weather data
  */
 export function generateDebugTimeline(simulationTime, weatherCode) {
     const timeline = [];
@@ -61,12 +61,13 @@ export function generateDebugTimeline(simulationTime, weatherCode) {
  * Create a debug weather data object
  * @param {Date} simulationTime - Current simulation time
  * @param {number} weatherCode - Weather code to use
- * @param {Array} timeline - Debug timeline
+ * @param {WeatherSnapshot[]} timeline - Debug timeline
  * @returns {Object} Mock weather data object
  */
 export function createDebugWeatherData(simulationTime, weatherCode, timeline) {
     const currentMock =
-        timeline.find((t) => Math.abs(t.time.getTime() - simulationTime.getTime()) < 3600 * 1000) || timeline[3];
+        timeline.find((t) => Math.abs((t.time?.getTime() ?? NaN) - simulationTime.getTime()) < 3600 * 1000) ||
+        timeline[3];
 
     return {
         current: currentMock,
@@ -245,7 +246,7 @@ export function setupDebugAPI(state, services, scene3d) {
         getAtmosphereState: () => sky?.userData?.atmosphereController?.getState?.() ?? null,
         /** Force the sky's atmosphere tier ('low' analytic, 'medium' LUT, 'high' LUT + aerial) until the next quality change. */
         setAtmosphereTier: (/** @type {QualityTier} */ tier) => sky?.userData?.atmosphereController?.setQuality?.(tier),
-        setLightPollution: (amount) => weatherEffects.setSkyLayers?.({ lightPollution: amount }),
+        setLightPollution: (/** @type {number} */ amount) => weatherEffects.setSkyLayers?.({ lightPollution: amount }),
         /** Turn the satellite layer on/off without persisting; resolves once its chunk has loaded. */
         setSatellites: (visible = true) => weatherEffects.setSkyLayers?.({ satellites: visible }),
         /** Gnomon latitude, drawn hour lines, and what the shadow / ghost / night pointer read right now. */
@@ -260,7 +261,7 @@ export function setupDebugAPI(state, services, scene3d) {
             ambienceEngine?.ensureStarted?.();
             ambienceEngine?.setMuted(muted);
         },
-        forceAudioWeather: (overrides) => ambienceEngine?.forceWeatherBed?.(overrides),
+        forceAudioWeather: (/** @type {any} */ overrides) => ambienceEngine?.forceWeatherBed?.(overrides),
         clearForcedAudioWeather: () => ambienceEngine?.forceWeatherBed?.(null)
     };
 

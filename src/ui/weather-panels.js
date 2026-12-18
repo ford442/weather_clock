@@ -15,6 +15,7 @@ import {
 } from '../air-quality.js';
 import { t, formatNumber, formatTemp } from '../i18n/strings.js';
 
+/** @param {string} hex */
 function hexToRgbTriplet(hex) {
     const n = parseInt(hex.replace('#', ''), 16);
     return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
@@ -79,7 +80,7 @@ export function countTo(el, newVal, suffix = '') {
     const startTime = performance.now();
     const startVal = currentVal;
 
-    const step = (now) => {
+    const step = (/** @type {number} */ now) => {
         const t = Math.min((now - startTime) / duration, 1);
         const eased = 1 - Math.pow(1 - t, 3);
         const val = Math.round(startVal + (newVal - startVal) * eased);
@@ -104,24 +105,24 @@ export function countTo(el, newVal, suffix = '') {
 export function updateWeatherDisplay(data, weatherService) {
     if (!data) return;
 
-    const tRaw = (c) => Math.round(weatherService.convertTemp(c));
+    const tRaw = (/** @type {number} */ c) => Math.round(weatherService.convertTemp(c));
     const deg = '°';
 
     // Helper to countTo a temp element
-    const setTemp = (id, celsius) => {
+    const setTemp = (/** @type {string} */ id, /** @type {number|null|undefined} */ celsius) => {
         const el = document.getElementById(id);
         if (el && celsius != null) countTo(el, tRaw(celsius), deg);
     };
 
     // Helper to countTo a plain number element
-    const setNum = (id, val, suffix = '') => {
+    const setNum = (/** @type {string} */ id, /** @type {number|null|undefined} */ val, suffix = '') => {
         const el = document.getElementById(id);
         if (el && val != null) countTo(el, Math.round(val), suffix);
     };
 
-    const setText = (id, text) => {
+    const setText = (/** @type {string} */ id, /** @type {string|undefined} */ text) => {
         const el = document.getElementById(id);
-        if (el) el.textContent = text;
+        if (el) el.textContent = text ?? null;
     };
 
     // ── Location ──
@@ -432,7 +433,7 @@ export function updateAirQualityDisplay(airQuality, countryCode = null) {
             pollenEl.textContent = `Pollen: ${dominant.label}`;
             pollenEl.title = `${dominant.type} pollen: ${dominant.label}`;
             pollenEl.style.setProperty('--badge-color', dominant.color ?? null);
-            pollenEl.style.setProperty('--badge-rgb', hexToRgbTriplet(dominant.color));
+            pollenEl.style.setProperty('--badge-rgb', hexToRgbTriplet(dominant.color ?? ''));
         } else {
             pollenEl.hidden = true;
         }
@@ -459,6 +460,11 @@ export function updateHealthPanel(airQuality, uvIndex, countryCode) {
     renderHealthPanel();
 }
 
+/**
+ * @param {string} id
+ * @param {string} text
+ * @param {string|null} [color]
+ */
 function setHealthValue(id, text, color) {
     const el = document.getElementById(id);
     if (!el) return;
@@ -499,7 +505,7 @@ function renderHealthPanel() {
     }
 
     // ── Particulates ──
-    const num = (v, unit) =>
+    const num = (/** @type {number|null|undefined} */ v, /** @type {string} */ unit) =>
         v == null || Number.isNaN(v) ? '--' : `${formatNumber(v, { maximumFractionDigits: 1 })} ${unit}`;
     setHealthValue('health-pm25', num(airQuality?.pm2_5, 'µg/m³'));
     setHealthValue('health-pm10', num(airQuality?.pm10, 'µg/m³'));
@@ -510,7 +516,11 @@ function renderHealthPanel() {
     if (!list) return;
     const pollen = airQuality?.pollen;
     const rows = Object.entries(POLLEN_LABELS)
-        .map(([key, label]) => ({ key, label, value: pollen?.[key] ?? null }))
+        .map(([key, label]) => ({
+            key,
+            label,
+            value: pollen?.[/** @type {'birch'|'grass'|'ragweed'} */ (key)] ?? null
+        }))
         .filter((row) => row.value != null && !Number.isNaN(row.value));
 
     if (rows.length === 0) {

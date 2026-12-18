@@ -1,9 +1,9 @@
 /**
  * The experimental WASM SIMD kernels, kept for benchmarking only.
  *
- * Never imported on the boot graph: `native/benchmark.mjs` imports it in Node,
- * and the browser reaches it only through `?nativeBenchmark=1` (a dynamic
- * import in app/bootstrap.js). JS stays the source of truth (#152).
+ * Never imported on the boot graph: `bench/benchmark.mjs` imports it in Node,
+ * and the browser reaches it only through the standalone `bench/index.html`
+ * page. JS stays the source of truth (#152).
  */
 import {
     FORECAST_PRIMITIVE_CAPACITY,
@@ -12,15 +12,15 @@ import {
     generateCloudNoiseJS,
     generateForecastPrimitivesJS,
     stepParticlesJS
-} from './js-kernels.js';
-import { SCENE_LAYOUT } from '../scene-layout.js';
+} from '../src/native/js-kernels.js';
+import { SCENE_LAYOUT } from '../src/scene-layout.js';
 import {
     ALL_KERNELS,
     createJSAllocation,
     createJSForecastBuffer,
     createJSRuntime,
     setNativeRuntime
-} from './native-runtime.js';
+} from '../src/native/native-runtime.js';
 
 // Every kernel stays JS in the app; the adoption gate (2x in every measured
 // throttled-browser run) was never cleared. See docs/WASM_EXPERIMENT.md.
@@ -194,7 +194,7 @@ export async function initializeNativeRuntime(options = {}) {
         return runtime;
     }
     try {
-        const load = loader || (() => import('../../native/dist/weather-native.mjs'));
+        const load = loader || (() => import('./native/dist/weather-native.mjs'));
         const { default: createWeatherNative } = await load();
         const module = await createWeatherNative();
         const runtime = createWasmRuntime(module, kernels);

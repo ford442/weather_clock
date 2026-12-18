@@ -6,6 +6,15 @@ import { buildWeatherEffectConfig } from './effects/weather-effects.js';
 
 const DEFAULT_LOCATION = { lat: 40.7128, lon: -74.006 };
 
+/**
+ * @typedef {Object} DailyScenePreset
+ * @property {number} particleDeltaScale
+ * @property {number} groundRadius
+ * @property {number} horizonRadius
+ * @property {number} animateEveryMs
+ */
+
+/** @type {Record<string, DailyScenePreset>} */
 const QUALITY_PRESETS = {
     thumbnail: {
         particleDeltaScale: 0.55,
@@ -21,28 +30,47 @@ const QUALITY_PRESETS = {
     }
 };
 
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ */
 function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
 }
 
+/**
+ * @param {{date?: Date|string}|null|undefined} day
+ * @returns {Date}
+ */
 function getDayDate(day) {
     if (day?.date instanceof Date) return new Date(day.date);
     if (typeof day?.date === 'string') return new Date(`${day.date}T00:00:00`);
     return new Date();
 }
 
+/**
+ * @param {{windDirection?: number, windDir?: number, wind_direction_10m_dominant?: number}|null|undefined} input
+ * @returns {number}
+ */
 function getWindDirection(input) {
     return input?.windDirection ?? input?.windDir ?? input?.wind_direction_10m_dominant ?? 0;
 }
 
+/** @param {number} code */
 function weatherCodeImpliesRain(code) {
     return (code >= 51 && code < 71) || (code >= 80 && code < 90) || code >= 95;
 }
 
+/** @param {number} code */
 function weatherCodeImpliesSnow(code) {
     return code >= 71 && code < 80;
 }
 
+/**
+ * @param {string} [quality]
+ * @returns {DailyScenePreset}
+ */
 export function getDailyScenePreset(quality = 'focused') {
     return QUALITY_PRESETS[quality] || QUALITY_PRESETS.focused;
 }
@@ -153,7 +181,24 @@ export function buildDailySceneSnapshot(day, representativeTime = null) {
     };
 }
 
+/**
+ * @typedef {Object} DailySceneOptions
+ * @property {THREE.Scene} [scene]
+ * @property {Awaited<ReturnType<typeof import('./scene-objects.js').setupSky>>|null} [sky]
+ * @property {ReturnType<typeof import('./sundial.js').createSundial>|null} [sundial]
+ * @property {ReturnType<typeof import('./moonPhase.js').createMoon>|null} [moonGroup]
+ * @property {import('./effects/weather-effects.js').WeatherEffects|null} [weatherEffects]
+ * @property {THREE.DirectionalLight|null} [sunLight]
+ * @property {THREE.DirectionalLight|null} [moonLight]
+ * @property {THREE.AmbientLight|null} [ambientLight]
+ * @property {AstronomyService} [astronomyService]
+ * @property {number|null} [lat]
+ * @property {number|null} [lon]
+ * @property {EffectQuality} [quality]
+ */
+
 export class DailyScene {
+    /** @param {DailySceneOptions} [options] */
     constructor(options = {}) {
         this.scene = options.scene;
         this.sky = options.sky || null;
@@ -169,11 +214,17 @@ export class DailyScene {
         this.quality = options.quality || 'focused';
         this.preset = getDailyScenePreset(this.quality);
         this.enabled = false;
+        /** @type {TimelineDayData|DailyForecastDay|null} */
         this.day = null;
+        /** @type {Date|null} */
         this.representativeTime = null;
+        /** @type {(WeatherSnapshot & {effectConfig: EffectConfig})|null} */
         this.snapshot = null;
         this._lastAnimatedAt = 0;
+        /** @type {THREE.Object3D[]} */
         this._ownedObjects = [];
+        /** @type {THREE.Group|undefined} */
+        this.groundGroup = undefined;
 
         if (this.scene) {
             this.groundGroup = this._createGround();
@@ -183,16 +234,25 @@ export class DailyScene {
         }
     }
 
+    /**
+     * @param {number|null|undefined} lat
+     * @param {number|null|undefined} lon
+     */
     setLocation(lat, lon) {
         this.lat = lat ?? this.lat;
         this.lon = lon ?? this.lon;
     }
 
+    /** @param {EffectQuality} quality */
     setQuality(quality) {
         this.quality = quality;
         this.preset = getDailyScenePreset(quality);
     }
 
+    /**
+     * @param {TimelineDayData|DailyForecastDay} day
+     * @param {{lat?: number|null, lon?: number|null, hour?: number, representativeTime?: Date|string|number|null}} [options]
+     */
     setDay(day, options = {}) {
         this.day = day;
         this.setLocation(options.lat, options.lon);
@@ -211,6 +271,7 @@ export class DailyScene {
         return this.snapshot;
     }
 
+    /** @param {number} hour */
     setHour(hour) {
         const base = getDayDate(this.day);
         const clampedHour = clamp(hour, 0, 23.99);
@@ -220,6 +281,7 @@ export class DailyScene {
         return this.representativeTime;
     }
 
+    /** @param {boolean} enabled */
     setEnabled(enabled) {
         this.enabled = enabled;
         if (this.groundGroup) this.groundGroup.visible = enabled;
@@ -228,6 +290,9 @@ export class DailyScene {
 
     update(delta = 0.016) {
         if (!this.enabled || !this.day) return null;
+        const day = this.day;
+        // setDay() always sets the representative time together with the day.
+        const repTime = /** @type {Date} */ (this.representativeTime);
 
         const now = performance.now?.() ?? Date.now();
         if (this.preset.animateEveryMs && now - this._lastAnimatedAt < this.preset.animateEveryMs) {
@@ -235,14 +300,14 @@ export class DailyScene {
         }
         this._lastAnimatedAt = now;
 
-        const astro = this.astronomyService.getPositionsForDate(this.representativeTime, this.lat, this.lon, 20);
-        const baseSnap = this.snapshot || buildDailySceneSnapshot(this.day, this.representativeTime);
+        const astro = this.astronomyService.getPositionsForDate(repTime, this.lat, this.lon, 20);
+        const baseSnap = this.snapshot || buildDailySceneSnapshot(day, repTime);
         const snap = {
             ...baseSnap,
             quality: this.quality,
             effectConfig: buildWeatherEffectConfig(baseSnap, this.quality),
             atmosphere: deriveDailyAtmosphere(baseSnap, astro, {
-                date: this.representativeTime,
+                date: repTime,
                 lat: this.lat
             })
         };
@@ -258,10 +323,11 @@ export class DailyScene {
         }
 
         updateSingleWeatherLighting(
-            this.scene,
+            this.scene ?? null,
             this.sunLight,
             this.moonLight,
-            this.ambientLight,
+            // Always supplied by the animation controller; the lighting call dereferences it.
+            /** @type {THREE.AmbientLight} */ (this.ambientLight),
             this.sky,
             snap,
             astro
@@ -270,7 +336,7 @@ export class DailyScene {
         // Forecast vignettes scrub a specific day/hour, so the sky has to follow
         // that instant rather than the clock's simulation time.
         this.weatherEffects?.setSkyObserver?.({
-            date: this.representativeTime,
+            date: repTime,
             latitude: this.lat,
             longitude: this.lon,
             cloudCover: snap.cloudCover
@@ -286,7 +352,7 @@ export class DailyScene {
             this.moonLight?.color || null
         );
 
-        this.sundial?.update?.(this.representativeTime, astro);
+        this.sundial?.update?.(repTime, astro);
         return snap;
     }
 
@@ -299,8 +365,9 @@ export class DailyScene {
         for (const object of this._ownedObjects) {
             this.scene?.remove(object);
             object.traverse?.((child) => {
-                child.geometry?.dispose?.();
-                const material = child.material;
+                const mesh = /** @type {THREE.Mesh} */ (child); // only meshes carry geometry/material; others no-op via ?.
+                mesh.geometry?.dispose?.();
+                const material = mesh.material;
                 if (Array.isArray(material)) {
                     material.forEach((m) => m?.dispose?.());
                 } else {

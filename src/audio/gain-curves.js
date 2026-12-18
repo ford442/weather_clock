@@ -1,6 +1,7 @@
 // Pure intensity → gain/frequency mapping functions used by AmbienceEngine.
 // Kept dependency-free (no AudioContext) so they can be unit tested directly.
 
+/** @param {number} v */
 export const clamp01 = (v) => Math.max(0, Math.min(1, v));
 
 /** Reduced-motion preference heavily attenuates ambience rather than muting it outright. */

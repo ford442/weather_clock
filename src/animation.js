@@ -27,11 +27,25 @@ const ANIMATION_CONFIG = {
     reducedMotionParticleFrameInterval: 3
 };
 
+/**
+ * @typedef {object} PerformanceMetrics
+ * @property {number} fps
+ * @property {QualityTier} quality
+ * @property {string} mode
+ * @property {number} sampleCount
+ * @property {unknown} [forecastPreview]
+ * @property {string} [nativeBackend]
+ * @property {Record<string, string>|null} [nativeBackends]
+ * @property {unknown} [particles]
+ * @property {number|null} [gpuMedianMs]
+ * @property {number} [gpuSamples]
+ */
+
 export class AnimationController {
     /**
      * @param {AppState} state
      * @param {AnimationControllerServices} services
-     * @param {Object} scene3d
+     * @param {Scene3D} scene3d
      */
     constructor(state, services, scene3d) {
         this.state = state;
@@ -40,7 +54,9 @@ export class AnimationController {
         this.isRunning = false;
         this.modeController = null; // Set by main.js after initialization
         this.rafId = null;
+        /** @type {{start?: () => void, stop?: () => void, getDelta: () => number}|null} */
         this.clock = null;
+        /** @type {{update: () => void}|null} */
         this.stats = null;
         this._visibilityBound = false;
         this._suspensions = new Set();
@@ -74,8 +90,10 @@ export class AnimationController {
         }
 
         // FPS tracking for auto-downgrade
+        /** @type {number[]} */
         this.fpsSamples = [];
         this.lastFpsCheckTime = performance.now();
+        /** @type {PerformanceMetrics} */
         this.performanceMetrics = {
             fps: 0,
             quality: getQualityTier(),
@@ -93,11 +111,16 @@ export class AnimationController {
         controller?.setForecastSceneLoader?.(() => this.prepareDailyScene());
     }
 
+    /** @param {((tier: QualityTier, info?: {automatic?: boolean, gpuMs?: number, fps?: number}) => unknown)|null} handler */
     setQualityChangeHandler(handler) {
         this.qualityChangeHandler = handler;
     }
 
-    /** Start the rAF loop */
+    /**
+     * Start the rAF loop
+     * @param {{start?: () => void, stop?: () => void, getDelta: () => number}} [clock]
+     * @param {{update: () => void}} [stats]
+     */
     start(clock, stats) {
         this.clock = clock || this.clock;
         this.stats = stats || this.stats;
@@ -112,7 +135,7 @@ export class AnimationController {
             if (!this.isRunning) return;
             this.rafId = requestAnimationFrame(animate);
             this.stats?.update();
-            this.update(this.clock.getDelta());
+            this.update(/** @type {{getDelta: () => number}} */ (this.clock).getDelta());
         };
 
         animate();
@@ -131,7 +154,10 @@ export class AnimationController {
         this._visibilityBound = true;
     }
 
-    /** Per-frame update */
+    /**
+     * Per-frame update
+     * @param {number} delta seconds since the previous frame
+     */
     update(delta) {
         const { state, services, scene3d } = this;
         const { weatherService, astronomyService, ambienceEngine } = services;
@@ -192,7 +218,7 @@ export class AnimationController {
                             this.fpsSamples = [];
                             Promise.resolve()
                                 .then(() =>
-                                    this.qualityChangeHandler(nextTier, {
+                                    this.qualityChangeHandler?.(nextTier, {
                                         automatic: true,
                                         fps: Math.round(avgFps)
                                     })
@@ -485,7 +511,7 @@ export class AnimationController {
         }
         this.qualityChangePending = true;
         Promise.resolve()
-            .then(() => this.qualityChangeHandler(rung.render, { automatic: true, gpuMs: medianMs }))
+            .then(() => this.qualityChangeHandler?.(rung.render, { automatic: true, gpuMs: medianMs }))
             .then(applySky)
             .finally(() => {
                 this.qualityChangePending = false;
@@ -533,6 +559,7 @@ export class AnimationController {
         return this.dailySceneLoadPromise;
     }
 
+    /** @param {number} delta */
     _shouldUpdateReducedMotionEffects(delta) {
         this._reducedMotionFrameCount += 1;
         this._reducedMotionDelta += delta;

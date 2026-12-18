@@ -28,6 +28,7 @@ export class TimelineData {
     constructor() {
         this._cacheStore = new TTLCache({ defaultTtlMs: CACHE_TTL });
         this.cache = this._cacheStore.memory;
+        /** @type {Climatology|null} */
         this.climatologyCache = null; // Cache climatology separately (rarely changes)
     }
 
@@ -77,7 +78,7 @@ export class TimelineData {
      * @param {number} lat - Latitude
      * @param {number} lon - Longitude
      * @param {number} days - Number of days to fetch (default 10)
-     * @returns {Promise<Object>} Raw API response with daily/hourly data
+     * @returns {Promise<OpenMeteoTimelineResponse>} Raw API response with daily/hourly data
      */
     async fetchHistorical(lat, lon, days = 10) {
         const cacheKey = this.getCacheKey(lat, lon, `historical_${days}`);
@@ -126,7 +127,7 @@ export class TimelineData {
      * @param {number} lat - Latitude
      * @param {number} lon - Longitude
      * @param {number} days - Number of forecast days (default 10)
-     * @returns {Promise<Object>} Raw API response with daily/hourly data
+     * @returns {Promise<OpenMeteoTimelineResponse>} Raw API response with daily/hourly data
      */
     async fetchForecast(lat, lon, days = 10) {
         const cacheKey = this.getCacheKey(lat, lon, `forecast_${days}`);
@@ -164,7 +165,7 @@ export class TimelineData {
      *
      * @param {number} lat - Latitude
      * @param {number} lon - Longitude
-     * @returns {Promise<Object>} Processed climatology data by day-of-year
+     * @returns {Promise<Climatology>} Processed climatology data by day-of-year
      */
     async fetchClimatology(lat, lon) {
         // Climatology rarely changes - use instance cache
@@ -228,6 +229,7 @@ export class TimelineData {
         const baseTemp = 27 - absLat * 0.6; // ~27°C at equator
         const seasonalAmp = absLat > 23.5 ? 15 : 5; // Higher seasonality at mid-high latitudes
 
+        /** @type {Record<number, ClimatologyDayNormal>} */
         const dailyData = {};
 
         for (let doy = 1; doy <= 366; doy++) {
@@ -251,8 +253,8 @@ export class TimelineData {
     /**
      * Process raw climatology API response into day-of-year lookup
      *
-     * @param {Object} rawData - Raw API response
-     * @returns {Object} Processed climatology with daily means and std devs
+     * @param {OpenMeteoTimelineResponse} rawData - Raw API response
+     * @returns {Climatology} Processed climatology with daily means and std devs
      */
     processClimatologyData(rawData) {
         if (!rawData.daily || !rawData.daily.time) {
@@ -262,6 +264,7 @@ export class TimelineData {
         const { time, temperature_2m_mean, temperature_2m_max, temperature_2m_min } = rawData.daily;
 
         // Group by day of year across all 30 years
+        /** @type {Record<number, {means: number[], maxes: number[], mins: number[]}>} */
         const dayOfYearData = {};
 
         for (let i = 0; i < time.length; i++) {
@@ -272,12 +275,16 @@ export class TimelineData {
                 dayOfYearData[doy] = { means: [], maxes: [], mins: [] };
             }
 
-            if (temperature_2m_mean?.[i] != null) dayOfYearData[doy].means.push(temperature_2m_mean[i]);
-            if (temperature_2m_max?.[i] != null) dayOfYearData[doy].maxes.push(temperature_2m_max[i]);
-            if (temperature_2m_min?.[i] != null) dayOfYearData[doy].mins.push(temperature_2m_min[i]);
+            const meanV = temperature_2m_mean?.[i];
+            const maxV = temperature_2m_max?.[i];
+            const minV = temperature_2m_min?.[i];
+            if (meanV != null) dayOfYearData[doy].means.push(meanV);
+            if (maxV != null) dayOfYearData[doy].maxes.push(maxV);
+            if (minV != null) dayOfYearData[doy].mins.push(minV);
         }
 
         // Calculate statistics for each day of year
+        /** @type {Record<number, ClimatologyDayNormal>} */
         const dailyStats = {};
 
         for (let doy = 1; doy <= 366; doy++) {
@@ -302,9 +309,9 @@ export class TimelineData {
     /**
      * Merge historical and forecast data into unified DayData array
      *
-     * @param {Object} historical - Raw historical API response
-     * @param {Object} forecast - Raw forecast API response
-     * @param {Object} climatology - Processed climatology data
+     * @param {OpenMeteoTimelineResponse} historical - Raw historical API response
+     * @param {OpenMeteoTimelineResponse} forecast - Raw forecast API response
+     * @param {Climatology} climatology - Processed climatology data
      * @returns {TimelineDayData[]} Unified array of 21 days
      */
     mergeTimelineData(historical, forecast, climatology) {
@@ -354,14 +361,15 @@ export class TimelineData {
     /**
      * Transform raw API data into DayData structure
      *
-     * @param {Object} rawData - Raw API response
+     * @param {OpenMeteoTimelineResponse} rawData - Raw API response
      * @param {number} index - Index in the daily arrays
      * @param {'historical'|'forecast'} type - Data type
-     * @param {Object} climatology - Climatology data for anomaly calc
+     * @param {Climatology} climatology - Climatology data for anomaly calc
      * @returns {TimelineDayData} Transformed day data
      */
     transformToDayData(rawData, index, type, climatology) {
-        const daily = rawData.daily;
+        // Callers (mergeTimelineData) only pass responses whose daily.time exists.
+        const daily = /** @type {OpenMeteoTimelineDaily} */ (rawData.daily);
         const dateStr = daily.time[index];
         const date = new Date(dateStr);
 
@@ -416,7 +424,7 @@ export class TimelineData {
     /**
      * Extract hourly data points for a specific day
      *
-     * @param {Object} hourlyData - Raw hourly data from API
+     * @param {OpenMeteoTimelineHourly|undefined} hourlyData - Raw hourly data from API
      * @param {string} dateStr - Date string to filter (YYYY-MM-DD)
      * @returns {TimelineHourlyPoint[]} Hourly data for the day
      */
@@ -454,7 +462,7 @@ export class TimelineData {
      *
      * @param {number} lat - Latitude
      * @param {number} lon - Longitude
-     * @returns {Promise<Object|null>} Raw API response, or null on failure /
+     * @returns {Promise<OpenMeteoTimelineResponse|null>} Raw API response, or null on failure /
      *   when the endpoint lacks coverage for this location
      */
     async fetchAccuracyData(lat, lon) {
@@ -598,9 +606,9 @@ export class TimelineData {
     /**
      * Interpolate missing climatology data
      *
-     * @param {Object} dailyStats - Existing daily statistics
+     * @param {Record<number, ClimatologyDayNormal>} dailyStats - Existing daily statistics
      * @param {number} doy - Day of year to interpolate
-     * @returns {Object} Interpolated stats
+     * @returns {ClimatologyDayNormal} Interpolated stats
      */
     interpolateClimatology(dailyStats, doy) {
         // Find nearest valid days
@@ -773,7 +781,7 @@ export class TimelineData {
      * @param {string} key - Cache key
      * @param {boolean} allowExpired - Return even if expired (stale-while-revalidate)
      * @param {number} ttlMs - Time-to-live override (default: 1 hour)
-     * @returns {Object|null} Cached data or null
+     * @returns {import('../net/weatherCache.js').CacheEntry|null} Cached entry or null
      */
     getFromCache(key, allowExpired = false, ttlMs = CACHE_TTL) {
         return this._cacheStore.get(key, { allowExpired, ttlMs });
@@ -783,7 +791,7 @@ export class TimelineData {
      * Store data in cache
      *
      * @param {string} key - Cache key
-     * @param {Object} data - Data to cache
+     * @param {unknown} data - Data to cache
      */
     setCache(key, data) {
         this._cacheStore.set(key, data);

@@ -75,6 +75,7 @@ export function getAlertSeverityStyle(severity) {
     return { color: '#e8d84a', pulse: false }; // Minor / Unknown
 }
 
+/** @param {string|null|undefined} severity */
 export function isPulseSeverity(severity) {
     return severity === 'Severe' || severity === 'Extreme';
 }

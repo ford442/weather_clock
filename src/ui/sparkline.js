@@ -38,8 +38,8 @@ export function drawSparkline(simulationTime, weatherData, weatherService) {
     const rangeT = maxT - minT || 1;
     const PAD = 10;
 
-    const toX = (ms) => PAD + ((ms - startMs) / spanMs) * (W - PAD * 2);
-    const toY = (temp) => H - PAD - ((temp - minT) / rangeT) * (H - PAD * 2);
+    const toX = (/** @type {number} */ ms) => PAD + ((ms - startMs) / spanMs) * (W - PAD * 2);
+    const toY = (/** @type {number} */ temp) => H - PAD - ((temp - minT) / rangeT) * (H - PAD * 2);
 
     // Filled area
     ctx.beginPath();

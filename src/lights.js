@@ -16,6 +16,10 @@ const LIGHTS_CONFIG = {
     moonShadowCameraSize: 10
 };
 
+/**
+ * @param {import('three').Scene} scene
+ * @param {string} [quality]
+ */
 export function setupLights(scene, quality = 'high') {
     // Ambient light
     const ambientLight = new THREE.AmbientLight(LIGHTS_CONFIG.ambientColor, LIGHTS_CONFIG.ambientIntensity);

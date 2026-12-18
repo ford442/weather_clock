@@ -14,6 +14,7 @@ export const MOON_DISK_CONFIG = {
     maxApparentSizeDelta: 0.06
 };
 
+/** @param {Date} [date] */
 export function calculateMoonPhase(date = new Date()) {
     // Moon phase calculation using astronomical algorithm
     let year = date.getFullYear();
@@ -31,7 +32,7 @@ export function calculateMoonPhase(date = new Date()) {
     e = 30.6 * month;
     jd = c + e + day - 694039.09; // Julian date relative to Jan 1, 2000
     jd /= 29.53059; // Divide by moon cycle
-    b = parseInt(jd);
+    b = parseInt(String(jd)); // string round-trip keeps parseInt's exact truncation semantics
     jd -= b;
     b = Math.round(jd * 8);
 
@@ -152,6 +153,7 @@ ${LOG_DEPTH_FRAGMENT}
 }
 `;
 
+/** @param {number} [_phase] */
 export function createMoon(_phase = 0) {
     const moonGroup = new THREE.Group();
 
@@ -184,7 +186,7 @@ export function updateMoonVisuals(moonGroup, sunPosition, moonlight = null, ecli
     const moon = moonGroup.getObjectByName('MoonMesh');
     if (!moon) return;
 
-    const uniforms = /** @type {THREE.ShaderMaterial} */ (moon.material).uniforms;
+    const uniforms = /** @type {THREE.ShaderMaterial} */ (/** @type {THREE.Mesh} */ (moon).material).uniforms;
     if (uniforms?.uSunPosition) {
         uniforms.uSunPosition.value.copy(sunPosition);
     }
@@ -229,13 +231,19 @@ export function updateMoonVisuals(moonGroup, sunPosition, moonlight = null, ecli
     moon.scale.setScalar(1 + sizeDelta);
 }
 
+/** @param {THREE.Object3D} moonGroup */
 export async function initMoonWebGPU(moonGroup) {
     const moon = moonGroup.getObjectByName('MoonMesh');
     if (moon) {
-        moon.material = await createMoonMaterialWebGPU();
+        /** @type {THREE.Mesh} */ (moon).material = await createMoonMaterialWebGPU();
     }
 }
 
+/**
+ * @param {THREE.Object3D} moonGroup
+ * @param {{x: number, y: number, z: number}} sundialPosition
+ * @param {Date} [time]
+ */
 export function positionMoon(moonGroup, sundialPosition, time = new Date()) {
     // Position moon in orbit around sundial
     const hours = time.getHours() + time.getMinutes() / 60;

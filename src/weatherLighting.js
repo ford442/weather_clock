@@ -332,6 +332,8 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
 
     // Update Fog (single snap uses its own visibility if present)
     if (scene && scene.fog) {
+        // The app's scene fog is always FogExp2 (see rendering.js); `density` only exists there.
+        const fog = /** @type {THREE.FogExp2} */ (scene.fog);
         let visibilityFactor = 0;
         if (vis < 2000) {
             visibilityFactor = 1.0 - vis / 2000;
@@ -349,7 +351,7 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
         const aerial = atmosphereController?.getAerialPerspective() ?? null;
         if (aerial) targetFogDensity = Math.min(0.03, targetFogDensity + aerial.density);
 
-        scene.fog.density += (targetFogDensity - scene.fog.density) * 0.05;
+        fog.density += (targetFogDensity - fog.density) * 0.05;
 
         const fogColor = atmosphere?.skyFogColor
             ? new THREE.Color().copy(atmosphere.skyFogColor)
@@ -359,7 +361,7 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
         if (aqiHaze > 0) fogColor.lerp(new THREE.Color(0x8a7a5c), aqiHaze * 0.6);
         if (humidityHaze > 0) fogColor.lerp(new THREE.Color(0xb9c9d6), humidityHaze * 0.4);
         if (aerial) fogColor.lerp(aerial.color, ATMOSPHERE_CONTROLLER_CONFIG.aerialColorBlend);
-        scene.fog.color.lerp(fogColor, localTransitionSpeed);
+        fog.color.lerp(fogColor, localTransitionSpeed);
     }
 
     // Ambient target

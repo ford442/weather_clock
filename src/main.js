@@ -130,6 +130,7 @@ async function bootstrap() {
         showToast(t('viewingSharedMoment'), 'info', 4000);
     }
 
+    /** @type {import('./app/ui-callbacks.js').UICallbacks} */
     const callbacks = createUICallbacks({ state, weatherService, weatherFlow, skyPrefs, changeQuality });
     setupEventListeners(callbacks, modeController);
     setupKeyboardShortcuts(callbacks);
@@ -146,7 +147,17 @@ async function bootstrap() {
             layers: skyPrefs.getLevels(),
             mode: /** @type {import('./app/share-state.js').ShareMode} */ (modeController?.currentMode ?? 'clock')
         });
-    capture = setupCapture({ state, renderer, pipeline, animationController, modeController, showToast, getShareUrl });
+    // capture/ types the toast type loosely as `string`; the real one takes the ToastType union.
+    const captureToast = /** @type {(message: string, type?: string, durationMs?: number) => void} */ (showToast);
+    capture = setupCapture({
+        state,
+        renderer,
+        pipeline,
+        animationController,
+        modeController,
+        showToast: captureToast,
+        getShareUrl
+    });
     if (window.aetherDebug) {
         window.aetherDebug.getShareUrl = getShareUrl;
         window.aetherDebug.renderPhoto = capture.renderPhoto;

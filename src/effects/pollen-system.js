@@ -10,6 +10,11 @@ import { SCENE_LAYOUT } from '../scene-layout.js';
  * caller and the system is skipped entirely on the lowest tiers.
  */
 export class PollenSystem extends ParticleSystemBase {
+    /**
+     * @param {THREE.Scene} scene
+     * @param {import('../scene-layout.js').SceneZoneBounds|null|undefined} [zone]
+     * @param {number} [maxParticles]
+     */
     constructor(scene, zone, maxParticles = 60) {
         super(scene);
         this.currentIntensity = 0;
@@ -32,6 +37,7 @@ export class PollenSystem extends ParticleSystemBase {
             blending: THREE.AdditiveBlending
         });
 
+        /** @type {THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>} */
         this.mesh = new THREE.Points(geometry, material);
         this.scene.add(this.mesh);
 
@@ -43,6 +49,10 @@ export class PollenSystem extends ParticleSystemBase {
         }
     }
 
+    /**
+     * @param {number} i
+     * @param {Float32Array} positions
+     */
     resetParticle(i, positions) {
         positions[i * 3] = this.zone.minX + Math.random() * (this.zone.maxX - this.zone.minX);
         positions[i * 3 + 1] = Math.random() * 9;

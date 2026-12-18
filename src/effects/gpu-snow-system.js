@@ -18,11 +18,18 @@ import { ParticleSystemBase } from './particle-base.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
 
 export class GPUSnowSystem extends ParticleSystemBase {
+    /**
+     * @param {THREE.Object3D} scene
+     * @param {import('../scene-layout.js').SceneZoneBounds|null|undefined} zone
+     * @param {number} [maxParticles]
+     * @param {import('three/webgpu').WebGPURenderer|null} [renderer]
+     */
     constructor(scene, zone, maxParticles = 7500, renderer = null) {
         super(scene);
         this.zone = zone || SCENE_LAYOUT.zones.current;
         this.volume = SCENE_LAYOUT.volume;
         this.maxParticles = maxParticles;
+        /** @type {import('three/webgpu').WebGPURenderer|null} */
         this.renderer = renderer;
         this.currentIntensity = 0;
         this.activeCount = 0;
@@ -86,7 +93,8 @@ export class GPUSnowSystem extends ParticleSystemBase {
             If(position.z.greaterThan(maxZ), () => position.z.subAssign(depth));
             If(position.z.lessThan(minZ), () => position.z.addAssign(depth));
             If(position.y.lessThan(minY), () => {
-                position.y = resetY;
+                // TSL swizzle proxies accept plain assignment at runtime; the typings only know `assign()`.
+                /** @type {any} */ (position).y = resetY;
                 position.x = hash(instanceIndex.add(seed).add(time.mul(997).toUint()))
                     .mul(width)
                     .add(this.zone.minX);
@@ -97,6 +105,13 @@ export class GPUSnowSystem extends ParticleSystemBase {
         this.renderer.compute(init);
     }
 
+    /**
+     * @param {number} delta
+     * @param {number} windSpeed
+     * @param {number} windDir
+     * @param {number} intensity
+     * @param {THREE.Color} [lightColor]
+     */
     update(delta, windSpeed, windDir, intensity, lightColor) {
         if (lightColor) this.color.value.copy(lightColor);
         this.currentIntensity += (intensity - this.currentIntensity) * Math.min(1, delta);
@@ -108,7 +123,7 @@ export class GPUSnowSystem extends ParticleSystemBase {
         this.opacity.value = this.updateOpacity(delta, targetOpacity);
         this.mesh.visible = this.opacity.value > 0.01;
         this.mesh.count = this.activeCount;
-        if (!this.mesh.visible || !this.computeUpdate) return;
+        if (!this.mesh.visible || !this.computeUpdate || !this.renderer) return;
         const rad = ((90 - windDir) * Math.PI) / 180;
         this.delta.value = delta;
         this.wind.value.set(Math.cos(rad) * windSpeed * 0.08, -Math.sin(rad) * windSpeed * 0.08);

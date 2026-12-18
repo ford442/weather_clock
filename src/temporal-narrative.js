@@ -39,6 +39,11 @@ export const TEMPORAL_NARRATIVE_CONFIG = Object.freeze({
     tintStrength: 0.55
 });
 
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ */
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 /**
@@ -137,6 +142,7 @@ export function computeTemporalNarrative(past, current, forecast, options = {}) 
     const dayFactor = clamp(options.dayFactor ?? 0, -1, 1);
 
     const currentTemp = typeof current?.temp === 'number' && Number.isFinite(current.temp) ? current.temp : NaN;
+    /** @param {unknown} temp */
     const pick = (temp) => (typeof temp === 'number' && Number.isFinite(temp) ? temp : currentTemp);
     const pastTemp = pick(past?.temp);
     const futureTemp = pick(forecast?.temp);

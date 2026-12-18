@@ -1,108 +1,25 @@
 import * as THREE from 'three';
-import {
-    buildStarFieldMaterialWebGPU,
-    createStarFieldMaterial,
-    loadStarFieldNodeModules
-} from '../webgpu/materials/StarFieldMaterial.js';
-import {
-    DEG,
-    HOURS_TO_RAD,
-    equatorialToSceneMatrix,
-    equatorialToVector,
-    julianCenturies,
-    localSiderealTime,
-    precessFromJ2000
-} from '../sky/celestialCoordinates.js';
-import { CONSTELLATIONS, STARS, colorFromBV } from '../sky/starCatalog.js';
-import { SCENE_LAYOUT } from '../scene-layout.js';
+import { buildStarFieldMaterialWebGPU, loadStarFieldNodeModules } from '../webgpu/materials/StarFieldMaterial.js';
+import { equatorialToSceneMatrix, localSiderealTime } from '../sky/celestialCoordinates.js';
+import { CONSTELLATIONS, STARS } from '../sky/starCatalog.js';
+import { STAR_FIELD_CONFIG, SKY_QUALITY_TIERS, getSkyQualityTier } from './sky-layers/sky-quality.js';
 import { DARK_SKY_FADE, SKY_FRAME } from './sky-layers/sky-layer.js';
-import {
-    createSizedSprites,
-    disposeBatch,
-    magnitudeToBrightness,
-    magnitudeToPointSize,
-    replaceDrawable,
-    setStarUniforms
-} from './sky-layers/star-batch.js';
+import { disposeBatch, magnitudeToBrightness, magnitudeToPointSize, setStarUniforms } from './sky-layers/star-batch.js';
+import { createFaintStars } from './sky-layers/faint-field.js';
+import { CatalogLayer } from './sky-layers/catalog-layer.js';
 import { ConstellationLayer } from './sky-layers/constellation-layer.js';
-import { PLANET_LAYER_CONFIG, PlanetLayer } from './sky-layers/planet-layer.js';
+import { PlanetLayer } from './sky-layers/planet-layer.js';
 import { ZodiacLayer } from './sky-layers/zodiac-layer.js';
 import { MilkyWayLayer } from './sky-layers/milky-way-layer.js';
 import { AuroraLayer } from './sky-layers/aurora-layer.js';
 import { MeteorsLayer } from './sky-layers/meteors-layer.js';
-import { SATELLITES_HOST_CONFIG, SatellitesLayer } from './sky-layers/satellites-layer.js';
+import { SatellitesLayer } from './sky-layers/satellites-layer.js';
 
 export { magnitudeToBrightness, magnitudeToPointSize };
 
-export const STAR_FIELD_CONFIG = Object.freeze({
-    radius: SCENE_LAYOUT.starSphere.radius,
-    /** Procedural filler stars, so the catalog's ~190 real ones sit in a believable field. */
-    faintStarCount: 2200,
-    /** Rebuild catalog positions when precession has moved more than about a year. */
-    precessionRebuildCenturies: 0.01,
-    /** Planets barely move in a minute of simulated time. */
-    planetRecomputeMs: PLANET_LAYER_CONFIG.recomputeMs,
-    /** Pull live satellite elements at most this often (wall clock); matches the service-worker TTL. */
-    satelliteRefreshMs: SATELLITES_HOST_CONFIG.refreshMs,
-    /** Default location when the app has no fix yet (New York, matching AstronomyService). */
-    defaultLatitude: 40.7128,
-    defaultLongitude: -74.006
-});
+export { STAR_FIELD_CONFIG, SKY_QUALITY_TIERS, getSkyQualityTier };
 
-/**
- * How much sky each quality tier can afford.
- *
- * The ~190-star catalog is never trimmed: it is what makes the sky *true*, and
- * 190 points cost nothing. What scales is the procedural filler field — the
- * expensive part — and the constellation scaffolding, which is a second draw
- * call plus a per-frame line rebuild for something that is deliberately drawn
- * at very low opacity anyway. A low-tier machine therefore still gets real
- * stars and real planets in real places, just a thinner sky behind them.
- * The Milky Way band goes with the constellations: it is one draw call, but a
- * large translucent one, and it is never built on a tier that drops it.
- * The aurora curtain follows the same rule.
- *
- * @typedef {{faintStars: number, constellations: boolean, labels: boolean, milkyWay: boolean, aurora: boolean}} SkyQualityTier
- * @type {Readonly<Record<string, SkyQualityTier>>}
- */
-export const SKY_QUALITY_TIERS = Object.freeze({
-    high: {
-        faintStars: STAR_FIELD_CONFIG.faintStarCount,
-        constellations: true,
-        labels: true,
-        milkyWay: true,
-        aurora: true
-    },
-    focused: {
-        faintStars: STAR_FIELD_CONFIG.faintStarCount,
-        constellations: true,
-        labels: true,
-        milkyWay: true,
-        aurora: true
-    },
-    medium: { faintStars: 1100, constellations: true, labels: true, milkyWay: true, aurora: true },
-    low: { faintStars: 450, constellations: false, labels: false, milkyWay: false, aurora: false },
-    thumbnail: { faintStars: 200, constellations: false, labels: false, milkyWay: false, aurora: false }
-});
-
-/**
- * @param {string|null|undefined} quality
- * @returns {SkyQualityTier}
- */
-export function getSkyQualityTier(quality) {
-    return SKY_QUALITY_TIERS[String(quality)] ?? SKY_QUALITY_TIERS.high;
-}
-
-/** Deterministic PRNG so the filler star field is identical across reloads and screenshots. */
-function mulberry32(seed) {
-    let a = seed >>> 0;
-    return function random() {
-        a = (a + 0x6d2b79f5) >>> 0;
-        let t = Math.imul(a ^ (a >>> 15), 1 | a);
-        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-}
+/** @typedef {import('./sky-layers/sky-quality.js').SkyQualityTier} SkyQualityTier */
 
 /**
  * The night sky host: real bright stars in their true positions and the
@@ -140,13 +57,6 @@ export class StarField {
         this._disposed = false;
         this._opacity = 0;
         /**
-         * Julian centuries the catalog geometry was last precessed to. Positions
-         * are allowed to lag the observer's date by up to
-         * `precessionRebuildCenturies`, which is a year of precession — about
-         * 50 arcseconds, well under a pixel.
-         */
-        this.catalogEpochCenturies = Number.NaN;
-        /**
          * Set by {@link initWebGPU}. Once present, the catalog and planets draw as
          * sized instanced sprites and any layer built later is born on TSL.
          * @type {import('../webgpu/materials/StarFieldMaterial.js').StarFieldNodeModules|null}
@@ -158,15 +68,20 @@ export class StarField {
         this.skyGroup.renderOrder = -1;
         this.scene.add(this.skyGroup);
 
-        this._buildCatalogStars();
-        this._buildFaintStars();
-
         /** @type {import('./sky-layers/sky-layer.js').SkyLayer[]} */
         this._layers = [];
+        // The catalog mounts first, ahead of the filler field and every other layer.
+        const catalog = this._register(SKY_FRAME.EQUATORIAL, (context) => new CatalogLayer(context));
+        const faint = createFaintStars(this.radius, this._faintStarCount);
+        this.faintMaterial = faint.material;
+        this.faintStars = faint.points;
+        this.skyGroup.add(this.faintStars);
+
         this.layers = {
+            catalog,
             constellations: this._register(
                 SKY_FRAME.EQUATORIAL,
-                (context) => new ConstellationLayer(context, { catalogGeometry: this.catalogGeometry })
+                (context) => new ConstellationLayer(context, { catalogGeometry: catalog.geometry })
             ),
             planets: this._register(SKY_FRAME.EQUATORIAL, (context) => new PlanetLayer(context)),
             zodiac: this._register(
@@ -182,13 +97,8 @@ export class StarField {
             meteors: this._register(SKY_FRAME.EQUATORIAL, (context) => new MeteorsLayer(context))
         };
 
-        // `mesh` stays the primary catalog drawable so existing callers that reach
-        // for it (quality tiers, disposal helpers) keep working.
-        this.mesh = this.catalogStars;
-        this.uniforms = this.catalogMaterial.uniforms;
-
         this._applyQualityTier();
-        const catalogMoved = this._refreshCatalogPositions(this.observerDate);
+        const catalogMoved = this.layers.catalog.refreshPositions(this.observerDate);
         this.layers.planets.forceRefresh(this.observerDate);
         this.layers.constellations.setObserver(this.getObserverState(), { catalogMoved });
         this._refreshSkyRotation();
@@ -236,6 +146,30 @@ export class StarField {
     }
 
     // ── Back-compat views onto the layers ─────────────────────────────────────
+
+    /** The catalog's data geometry (positions are re-precessed in place). */
+    get catalogGeometry() {
+        return this.layers.catalog.geometry;
+    }
+    /** The catalog's drawable: `Points` on WebGL, one sized instanced `Sprite` on WebGPU. */
+    get catalogStars() {
+        return this.layers.catalog.drawable;
+    }
+    get catalogMaterial() {
+        return this.layers.catalog.material;
+    }
+    /** Primary catalog drawable, for callers that predate the layers. */
+    get mesh() {
+        return this.layers.catalog.drawable;
+    }
+    /** Uniform block of the catalog's active material. */
+    get uniforms() {
+        return this.layers.catalog.uniforms;
+    }
+    /** Julian centuries the catalog was last precessed to (NaN before the first refresh). */
+    get catalogEpochCenturies() {
+        return this.layers.catalog.epochCenturies;
+    }
 
     get constellationLines() {
         return this.layers.constellations.lines;
@@ -299,79 +233,6 @@ export class StarField {
         return this.layers.aurora.kpOverride;
     }
 
-    // ── Geometry construction ────────────────────────────────────────────────
-
-    _buildCatalogStars() {
-        const count = STARS.length;
-        const geometry = new THREE.BufferGeometry();
-        const positions = new Float32Array(count * 3);
-        const sizes = new Float32Array(count);
-        const colors = new Float32Array(count * 3);
-
-        for (let i = 0; i < count; i++) {
-            const star = STARS[i];
-            sizes[i] = magnitudeToPointSize(star.mag);
-            const [r, g, b] = colorFromBV(star.bv);
-            const brightness = magnitudeToBrightness(star.mag);
-            colors[i * 3] = r * brightness;
-            colors[i * 3 + 1] = g * brightness;
-            colors[i * 3 + 2] = b * brightness;
-        }
-
-        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
-        geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
-
-        /** CPU-side catalog data; the drawable below reads from it on either backend. */
-        this.catalogGeometry = geometry;
-        this.catalogMaterial = createStarFieldMaterial();
-        this.catalogMaterial.uniforms.uHorizonRadius.value = this.radius;
-        /** @type {THREE.Points|THREE.Sprite} */
-        this.catalogStars = new THREE.Points(geometry, this.catalogMaterial);
-        this.catalogStars.renderOrder = -1;
-        this.catalogStars.frustumCulled = false;
-        this.skyGroup.add(this.catalogStars);
-    }
-
-    _buildFaintStars() {
-        const count = this._faintStarCount;
-        const geometry = new THREE.BufferGeometry();
-        const positions = new Float32Array(count * 3);
-        const sizes = new Float32Array(count);
-        const colors = new Float32Array(count * 3);
-        const random = mulberry32(0x5eed51);
-
-        for (let i = 0; i < count; i++) {
-            // Uniform on the sphere, in the equatorial frame so the filler
-            // rotates with the catalog rather than sliding against it.
-            const theta = 2 * Math.PI * random();
-            const phi = Math.acos(2 * random() - 1);
-            const sinPhi = Math.sin(phi);
-            positions[i * 3] = this.radius * sinPhi * Math.cos(theta);
-            positions[i * 3 + 1] = this.radius * sinPhi * Math.sin(theta);
-            positions[i * 3 + 2] = this.radius * Math.cos(phi);
-
-            const magnitude = 4 + random() * 2.2;
-            sizes[i] = magnitudeToPointSize(magnitude);
-            const brightness = magnitudeToBrightness(magnitude);
-            const [r, g, b] = colorFromBV(random() * 1.2 - 0.2);
-            colors[i * 3] = r * brightness;
-            colors[i * 3 + 1] = g * brightness;
-            colors[i * 3 + 2] = b * brightness;
-        }
-
-        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
-        geometry.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
-
-        this.faintMaterial = createStarFieldMaterial();
-        this.faintMaterial.uniforms.uHorizonRadius.value = this.radius;
-        this.faintStars = new THREE.Points(geometry, this.faintMaterial);
-        this.faintStars.renderOrder = -1;
-        this.faintStars.frustumCulled = false;
-        this.skyGroup.add(this.faintStars);
-    }
-
     // ── Time / location driven refreshes ─────────────────────────────────────
 
     /**
@@ -391,7 +252,7 @@ export class StarField {
             this.cloudCover = Math.max(0, Math.min(100, cloudCover));
         }
 
-        const catalogMoved = this._refreshCatalogPositions(this.observerDate);
+        const catalogMoved = this.layers.catalog.refreshPositions(this.observerDate);
         const state = this.getObserverState();
         for (const layer of this._layers) layer.setObserver(state, { catalogMoved });
         this._refreshSkyRotation();
@@ -512,32 +373,6 @@ export class StarField {
         this.layers.planets.setPlanetSet(ids);
     }
 
-    /**
-     * @param {Date} date
-     * @returns {boolean} Whether the catalog was re-precessed.
-     */
-    _refreshCatalogPositions(date) {
-        const centuries = julianCenturies(date);
-        if (
-            Number.isFinite(this.catalogEpochCenturies) &&
-            Math.abs(centuries - this.catalogEpochCenturies) < STAR_FIELD_CONFIG.precessionRebuildCenturies
-        ) {
-            return false;
-        }
-        this.catalogEpochCenturies = centuries;
-
-        const positions = this.catalogGeometry.getAttribute('position');
-        for (let i = 0; i < STARS.length; i++) {
-            const star = STARS[i];
-            const { ra, dec } = precessFromJ2000(star.raHours * HOURS_TO_RAD, star.decDeg * DEG, centuries);
-            const vector = equatorialToVector(ra, dec, this.radius);
-            positions.setXYZ(i, vector.x, vector.y, vector.z);
-        }
-        positions.needsUpdate = true;
-        this.catalogGeometry.computeBoundingSphere();
-        return true;
-    }
-
     _refreshSkyRotation() {
         const lst = localSiderealTime(this.observerDate, this.longitude);
         const m = equatorialToSceneMatrix(lst, this.latitude);
@@ -587,9 +422,7 @@ export class StarField {
         this.skyGroup.visible = true;
         this._refreshSkyRotation();
 
-        const time = Date.now() * 0.001;
-        setStarUniforms(this.catalogMaterial, time, bright, this.radius);
-        setStarUniforms(this.faintMaterial, time, faint, this.radius);
+        setStarUniforms(this.faintMaterial, Date.now() * 0.001, faint, this.radius);
         this.faintStars.visible = faint > 0.01 && this.getRenderedFaintStarCount() > 0;
 
         const fade = { twilight, bright, faint };
@@ -661,9 +494,9 @@ export class StarField {
     /**
      * Swap in the WebGPU materials. The filler field keeps its `THREE.Points`
      * (1-pixel dust, still drawn through a draw range so quality tiers never
-     * rebuild it); the catalog moves to sized instanced sprites so the bright
-     * stars have area rather than just brightness, and each layer converts its
-     * own drawables.
+     * rebuild it); every layer converts its own drawables — the catalog moves to
+     * sized instanced sprites so the bright stars have area rather than just
+     * brightness.
      */
     async initWebGPU() {
         if (this._nodeModules) return;
@@ -673,25 +506,16 @@ export class StarField {
         const faintMaterial = buildStarFieldMaterialWebGPU(modules);
         faintMaterial.userData.starUniforms.uHorizonRadius.value = this.radius;
         this.faintMaterial.dispose();
-        this.faintStars.material = /** @type {any} */ (faintMaterial);
-        this.faintMaterial = /** @type {any} */ (faintMaterial);
+        this.faintStars.material = faintMaterial;
+        this.faintMaterial = faintMaterial;
 
-        const catalog = createSizedSprites(this.catalogGeometry, modules, this.radius);
-        replaceDrawable(this.skyGroup, this.catalogStars, catalog.drawable);
-        this.catalogMaterial.dispose();
-        this.catalogStars = catalog.drawable;
-        this.catalogMaterial = /** @type {any} */ (catalog.material);
-
-        this.mesh = this.catalogStars;
-        this.uniforms = this.catalogMaterial.userData.starUniforms;
         for (const layer of this._layers) await layer.initWebGPU(modules);
     }
 
     dispose() {
         this._disposed = true;
-        // Reverse registration order: satellites, aurora, Milky Way, zodiac, planets, constellations.
+        // Reverse registration order: satellites, aurora, Milky Way, zodiac, planets, constellations, catalog.
         for (const layer of this._layers.slice().reverse()) layer.dispose();
-        disposeBatch(this.skyGroup, /** @type {any} */ (this.catalogStars), this.catalogGeometry);
         disposeBatch(this.skyGroup, this.faintStars, this.faintStars.geometry);
         this.scene.remove(this.skyGroup);
     }

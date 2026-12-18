@@ -10,6 +10,10 @@ import { applyGroundPatch, applySnowPatch, applyFrostPatch } from './material-pa
 import { ResourceManager } from './cloud-resources.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
 
+/**
+ * @param {number} v
+ * @returns {number}
+ */
 function clamp01(v) {
     return Math.max(0, Math.min(1, v));
 }
@@ -59,25 +63,34 @@ export class GroundEffects {
             this.groundUniforms = groundMat.userData.groundUniforms;
 
             const baseMat = await createSnowNodeMaterial(0x8b7355, 0.7, 0.3, this._snowNoiseTexture);
-            this.sundial.base.material.dispose();
+            // Sundial parts are single-material meshes, so `material` is never the array form.
+            /** @type {import('three').Material} */ (this.sundial.base.material).dispose();
             this.sundial.base.material = baseMat;
             this.baseUniforms = baseMat.userData.groundUniforms;
 
             const faceMat = await createFrostNodeMaterial(0xf5f5dc, 0.5, 0.1);
-            this.sundial.face.material.dispose();
+            /** @type {import('three').Material} */ (this.sundial.face.material).dispose();
             this.sundial.face.material = faceMat;
             this.faceUniforms = faceMat.userData.groundUniforms;
         } else {
             this.groundUniforms = applyGroundPatch(this.ground.material, this._snowNoiseTexture);
-            this.baseUniforms = applySnowPatch(this.sundial.base.material, this._snowNoiseTexture);
-            this.faceUniforms = applyFrostPatch(this.sundial.face.material);
+            this.baseUniforms = applySnowPatch(
+                /** @type {import('three').Material} */ (this.sundial.base.material),
+                this._snowNoiseTexture
+            );
+            this.faceUniforms = applyFrostPatch(/** @type {import('three').Material} */ (this.sundial.face.material));
         }
     }
 
+    /** @param {number|null|undefined} latitude */
     setLatitude(latitude) {
         this.latitude = latitude ?? 0;
     }
 
+    /**
+     * @param {string} tier  Render quality tier ('low' | 'medium' | 'high' | ...).
+     * @param {number} [particleDivisor]
+     */
     setQuality(tier, particleDivisor = 1) {
         this.reflectionEnabled = tier !== 'low';
         this.foliage.setQuality(tier, particleDivisor);
@@ -109,8 +122,10 @@ export class GroundEffects {
             // Cheap, always-on wetness sheen via plain material properties (no shader patch needed).
             const targetRoughness = 0.9 - wetness01 * 0.75;
             const targetMetalness = 0.05 + wetness01 * 0.55;
-            this.ground.material.roughness = targetRoughness;
-            this.ground.material.metalness = targetMetalness;
+            // WebGL path only: the ground material is the MeshStandardMaterial from createGround().
+            const groundMaterial = /** @type {import('three').MeshStandardMaterial} */ (this.ground.material);
+            groundMaterial.roughness = targetRoughness;
+            groundMaterial.metalness = targetMetalness;
         }
 
         // ── Reflection (medium+ tier, only while ground is meaningfully wet) ──
@@ -145,7 +160,11 @@ export class GroundEffects {
         );
     }
 
-    /** Returns whether ground-level heat-shimmer should be active this frame. */
+    /**
+     * Returns whether ground-level heat-shimmer should be active this frame.
+     * @param {{temp?: number, cloudCover?: number, weatherCode?: number}|null|undefined} currentWeather
+     * @returns {{enabled: boolean, intensity: number}}
+     */
     computeHeatShimmer(currentWeather) {
         const temp = currentWeather?.temp ?? 15;
         const cloudCover = currentWeather?.cloudCover ?? 0;

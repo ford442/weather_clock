@@ -20,14 +20,22 @@ import { ParticleSystemBase } from './particle-base.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
 
 export class GPURainSystem extends ParticleSystemBase {
+    /**
+     * @param {THREE.Object3D} scene
+     * @param {import('../scene-layout.js').SceneZoneBounds|null|undefined} zone
+     * @param {number} [maxParticles]
+     * @param {import('three/webgpu').WebGPURenderer|null} [renderer]
+     */
     constructor(scene, zone, maxParticles = 10000, renderer = null) {
         super(scene);
         this.zone = zone || SCENE_LAYOUT.zones.current;
         this.volume = SCENE_LAYOUT.volume;
         this.maxParticles = maxParticles;
+        /** @type {import('three/webgpu').WebGPURenderer|null} */
         this.renderer = renderer;
         this.currentIntensity = 0;
         this.activeCount = 0;
+        /** @type {import('./gpu-splash-system.js').GPUSplashSystem|null} */
         this.splashSystem = null;
 
         this.positions = instancedArray(maxParticles, 'vec3');
@@ -48,6 +56,7 @@ export class GPURainSystem extends ParticleSystemBase {
         this.scene.add(this.mesh);
     }
 
+    /** @param {import('./gpu-splash-system.js').GPUSplashSystem|null} system */
     setSplashSystem(system) {
         this.splashSystem = system;
     }
@@ -129,6 +138,16 @@ export class GPURainSystem extends ParticleSystemBase {
         this.renderer.compute(init);
     }
 
+    /**
+     * @param {number} delta
+     * @param {number} windSpeed
+     * @param {number} windDir
+     * @param {number} intensity
+     * @param {unknown} _raycaster  Unused (signature parity with the CPU rain system).
+     * @param {unknown} _sundialGroup  Unused (collision is analytic in the compute kernel).
+     * @param {unknown} _spawnSplash  Unused (splashes are spawned by the compute kernel).
+     * @param {THREE.Color} [lightColor]
+     */
     update(delta, windSpeed, windDir, intensity, _raycaster, _sundialGroup, _spawnSplash, lightColor) {
         if (lightColor) this.color.value.copy(lightColor);
         this.currentIntensity += (intensity - this.currentIntensity) * Math.min(1, delta);
@@ -141,7 +160,7 @@ export class GPURainSystem extends ParticleSystemBase {
         this.mesh.visible = this.opacity.value > 0.01;
         this.mesh.count = this.activeCount;
 
-        if (!this.mesh.visible || !this.computeUpdate) return;
+        if (!this.mesh.visible || !this.computeUpdate || !this.renderer) return;
         const rad = ((90 - windDir) * Math.PI) / 180;
         this.delta.value = delta;
         this.wind.value.set(Math.cos(rad) * windSpeed * 0.08, -Math.sin(rad) * windSpeed * 0.08);

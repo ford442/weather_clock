@@ -63,6 +63,7 @@ export function getVisualPreset(code) {
  * @returns {string}
  */
 export function getDailyDescription(code) {
+    /** @type {Record<number, string>} */
     const weatherCodes = {
         0: 'Clear sky',
         1: 'Mainly clear',
@@ -98,8 +99,42 @@ export function getDailyDescription(code) {
 }
 
 /**
+ * Hourly block of an Open-Meteo forecast response (parallel arrays).
+ * @typedef {Object} OpenMeteoHourlyBlock
+ * @property {string[]} time
+ * @property {(number|null)[]} [cloud_cover]
+ * @property {(number|null)[]} [visibility]
+ */
+
+/**
+ * Daily block of an Open-Meteo forecast response (parallel arrays).
+ * @typedef {Object} OpenMeteoDailyBlock
+ * @property {string[]} time
+ * @property {number[]} [weather_code]
+ * @property {(number|null)[]} [temperature_2m_max]
+ * @property {(number|null)[]} [temperature_2m_min]
+ * @property {(number|null)[]} [apparent_temperature_max]
+ * @property {(number|null)[]} [apparent_temperature_min]
+ * @property {number[]} [precipitation_sum]
+ * @property {number[]} [rain_sum]
+ * @property {number[]} [showers_sum]
+ * @property {number[]} [snowfall_sum]
+ * @property {number[]} [precipitation_probability_max]
+ * @property {number[]} [wind_speed_10m_max]
+ * @property {number[]} [wind_direction_10m_dominant]
+ */
+
+/**
+ * Raw Open-Meteo /v1/forecast response, as far as this module reads it.
+ * @typedef {Object} OpenMeteoDailyResponse
+ * @property {OpenMeteoDailyBlock} [daily]
+ * @property {OpenMeteoHourlyBlock} [hourly]
+ * @property {Record<string, string>} [daily_units]
+ */
+
+/**
  * Compute a daily mean cloud cover and visibility from hourly data for a given date.
- * @param {Object} hourly - Open-Meteo hourly response object
+ * @param {OpenMeteoHourlyBlock | null | undefined} hourly - Open-Meteo hourly response object
  * @param {string} dateStr - ISO date string YYYY-MM-DD
  * @returns {{cloudCover: number, visibility: number}}
  */
@@ -169,7 +204,7 @@ export function estimateCloudAndVisibility(code) {
 /**
  * Normalize a raw Open-Meteo forecast response into a clean daily forecast array.
  *
- * @param {Object} apiResponse - Raw Open-Meteo /v1/forecast response
+ * @param {OpenMeteoDailyResponse | null | undefined} apiResponse - Raw Open-Meteo /v1/forecast response
  * @param {Object} [options]
  * @param {number} [options.expectedDays=10] - Number of days requested
  * @returns {DailyForecastDay[]} Normalized daily forecast objects
@@ -192,6 +227,7 @@ export function parseDailyForecast(apiResponse, options = {}) {
         expectedDays
     );
 
+    /** @type {DailyForecastDay[]} */
     const result = [];
 
     for (let i = 0; i < count; i++) {

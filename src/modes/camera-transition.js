@@ -36,6 +36,7 @@ export function animateModeCamera(owner, fromPosition, fromTarget, toPosition, t
             return;
         }
 
+        /** @param {number} currentTime */
         const animate = (currentTime) => {
             const progress = Math.min((currentTime - startTime) / duration, 1);
             const eased = ease(progress);

@@ -15,6 +15,10 @@ import {
 export const ALL_KERNELS = Object.freeze(Object.values(NATIVE_KERNELS));
 let activeRuntime = createJSRuntime();
 
+/**
+ * @param {number} count
+ * @param {number} positionStride
+ */
 export function createJSAllocation(count, positionStride) {
     return {
         backend: 'js',
@@ -28,6 +32,7 @@ export function createJSAllocation(count, positionStride) {
     };
 }
 
+/** @param {number} capacity */
 export function createJSForecastBuffer(capacity) {
     return {
         backend: 'js',
@@ -40,6 +45,7 @@ export function createJSForecastBuffer(capacity) {
     };
 }
 
+/** @param {unknown} [error] */
 export function createJSRuntime(error = null) {
     const backends = Object.fromEntries(ALL_KERNELS.map((kernel) => [kernel, 'js']));
     return {
@@ -51,10 +57,22 @@ export function createJSRuntime(error = null) {
         },
         generateCloudNoise: generateCloudNoiseJS,
         allocateParticleBuffers: createJSAllocation,
+        /**
+         * @param {{positions: Float32Array, velocities: Float32Array, offsets: Float32Array}} buffers
+         * @param {number} count
+         * @param {number} windX
+         * @param {number} windZ
+         * @param {number} dt
+         * @param {import('./js-kernels.js').StepParticlesOptions} [options]
+         */
         stepParticles(buffers, count, windX, windZ, dt, options) {
             stepParticlesJS(buffers.positions, buffers.velocities, buffers.offsets, count, windX, windZ, dt, options);
         },
         allocateForecastBuffer: createJSForecastBuffer,
+        /**
+         * @param {{values: Float32Array}} buffer
+         * @param {import('./js-kernels.js').ForecastPrimitiveInputs} [inputs]
+         */
         generateForecastPrimitives(buffer, inputs) {
             return generateForecastPrimitivesJS(buffer.values, inputs);
         }

@@ -9,6 +9,12 @@ const BRANCH_PROBABILITY = 0.35;
 /**
  * Recursive midpoint-displacement fork generator. Pushes [p1, p2] pairs
  * (THREE.Vector3) into `out` until the segment budget is exhausted.
+ * @param {THREE.Vector3} p1
+ * @param {THREE.Vector3} p2
+ * @param {number} depth
+ * @param {number} spread
+ * @param {[THREE.Vector3, THREE.Vector3][]} out
+ * @param {boolean} [isBranch]
  */
 function subdivide(p1, p2, depth, spread, out, isBranch = false) {
     if (out.length >= MAX_SEGMENTS_PER_BOLT - 1) {
@@ -39,7 +45,13 @@ function subdivide(p1, p2, depth, spread, out, isBranch = false) {
     subdivide(mid, p2, depth - 1, spread * 0.55, out, isBranch);
 }
 
+/**
+ * @param {THREE.Vector3} start
+ * @param {THREE.Vector3} end
+ * @returns {[THREE.Vector3, THREE.Vector3][]}
+ */
 function generateBoltSegments(start, end) {
+    /** @type {[THREE.Vector3, THREE.Vector3][]} */
     const segments = [];
     subdivide(start, end, BRANCH_DEPTH, 1.4, segments);
     return segments.slice(0, MAX_SEGMENTS_PER_BOLT);
@@ -50,8 +62,10 @@ function generateBoltSegments(start, end) {
  * Purely cosmetic — paired with WeatherEffects' existing flash light.
  */
 export class LightningBoltSystem {
+    /** @param {THREE.Object3D} scene */
     constructor(scene) {
         this.scene = scene;
+        /** @type {{mesh: THREE.LineSegments, geometry: THREE.BufferGeometry, material: THREE.LineBasicMaterial, life: number}[]} */
         this.bolts = [];
 
         for (let i = 0; i < MAX_BOLTS; i++) {
@@ -91,7 +105,7 @@ export class LightningBoltSystem {
         );
         const segments = generateBoltSegments(origin, end);
 
-        const positions = slot.geometry.attributes.position.array;
+        const positions = /** @type {Float32Array} */ (slot.geometry.attributes.position.array);
         let idx = 0;
         for (const [p1, p2] of segments) {
             positions[idx++] = p1.x;
@@ -112,6 +126,7 @@ export class LightningBoltSystem {
         return slot;
     }
 
+    /** @param {number} delta */
     update(delta) {
         for (const bolt of this.bolts) {
             if (bolt.life <= 0) continue;

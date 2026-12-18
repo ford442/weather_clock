@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <title>weather_clock native kernel benchmark</title>
+    </head>
+    <body>
+        <!-- Served by `npm run dev` at /bench/index.html. Not part of the production build. -->
+        <h1>Native kernel benchmark</h1>
+        <p>Runs the JavaScript and WASM kernels side by side. Results print below and land on <code>window.nativeBenchmarkResult</code>.</p>
+        <pre id="out">running…</pre>
+        <script type="module">
+            import { installBenchmarkRuntime, runBrowserNativeBenchmarks } from './browser-benchmark.js';
+            const out = document.getElementById('out');
+            try {
+                const runtime = await installBenchmarkRuntime();
+                window.__NATIVE_BACKEND__ = runtime.backend;
+                window.__NATIVE_BACKENDS__ = runtime.backends;
+                window.runNativeBenchmarks = runBrowserNativeBenchmarks;
+                const result = await runBrowserNativeBenchmarks();
+                window.nativeBenchmarkResult = result;
+                out.textContent = JSON.stringify(result, null, 2);
+            } catch (error) {
+                out.textContent = `Benchmark failed: ${error && error.message ? error.message : error}`;
+                throw error;
+            }
+        </script>
+    </body>
+</html>

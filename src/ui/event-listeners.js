@@ -100,7 +100,7 @@ export function setupEventListeners(callbacks, modeController) {
             e.stopPropagation();
             playhead.classList.add('dragging');
 
-            const onMove = (ev) => {
+            const onMove = (/** @type {MouseEvent} */ ev) => {
                 const rect = track.getBoundingClientRect();
                 const x = ev.clientX - rect.left;
                 const pct = Math.max(0, Math.min(1, x / rect.width));

@@ -10,6 +10,7 @@ export const FORECAST_PRIMITIVE_STRIDE = 6;
 export const FORECAST_PRIMITIVE_CAPACITY = 32;
 export const FORECAST_PRIMITIVE = Object.freeze({ CLOUD: 0, RAIN: 1, SNOW: 2 });
 
+/** @param {number} value */
 function hashU32(value) {
     value = (value ^ (value >>> 16)) >>> 0;
     value = Math.imul(value, 0x7feb352d) >>> 0;
@@ -18,19 +19,30 @@ function hashU32(value) {
     return (value ^ (value >>> 16)) >>> 0;
 }
 
+/** @param {number} value */
 function random01(value) {
     return (hashU32(value) & 0x00ffffff) / 16777215;
 }
 
+/** @param {number} value */
 function smooth(value) {
     return value * value * (3 - 2 * value);
 }
 
+/**
+ * @param {number} x
+ * @param {number} y
+ * @param {number} seed
+ */
 function valueNoise(x, y, seed) {
     const x0 = Math.floor(x);
     const y0 = Math.floor(y);
     const tx = smooth(x - x0);
     const ty = smooth(y - y0);
+    /**
+     * @param {number} sx
+     * @param {number} sy
+     */
     const sample = (sx, sy) => random01(Math.imul(sx, 0x1f123bb5) ^ Math.imul(sy, 0x5f356495) ^ seed);
     const a = sample(x0, y0);
     const b = sample(x0 + 1, y0);
@@ -41,6 +53,13 @@ function valueNoise(x, y, seed) {
     return top + (bottom - top) * ty;
 }
 
+/**
+ * @param {number} width
+ * @param {number} height
+ * @param {number} [octaves]
+ * @param {number} [seed]
+ * @returns {Uint8Array}
+ */
 export function generateCloudNoiseJS(width, height, octaves = 4, seed = 1) {
     const output = new Uint8Array(width * height);
     for (let y = 0; y < height; y++) {
@@ -61,6 +80,11 @@ export function generateCloudNoiseJS(width, height, octaves = 4, seed = 1) {
     return output;
 }
 
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ */
 function wrap(value, min, max) {
     const width = max - min;
     if (width <= 0 || !Number.isFinite(value)) return min;
@@ -70,10 +94,22 @@ function wrap(value, min, max) {
     return value;
 }
 
+/**
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ * @param {number} time
+ */
 function noiseSample(x, y, z, time) {
     return Math.sin(x * 0.5 + time) * Math.cos(y * 0.3 + time) * Math.sin(z * 0.5);
 }
 
+/**
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ * @param {number} time
+ */
 function curlComponents(x, y, z, time) {
     const eps = 0.1;
     return {
@@ -160,6 +196,22 @@ export function stepParticlesJS(positions, velocities, offsets, count, windX, wi
     }
 }
 
+/**
+ * @typedef {Object} ForecastPrimitiveInputs
+ * @property {number} [width]
+ * @property {number} [height]
+ * @property {number} [cloudCover]
+ * @property {number} [precipType]
+ * @property {number} [precipIntensity]
+ * @property {number} [windSpeed]
+ * @property {number} [windDir]
+ * @property {number} [timeMs]
+ */
+
+/**
+ * @param {Float32Array} output
+ * @param {ForecastPrimitiveInputs} [inputs]
+ */
 export function generateForecastPrimitivesJS(output, inputs = {}) {
     const {
         width = 120,
@@ -179,6 +231,14 @@ export function generateForecastPrimitivesJS(output, inputs = {}) {
     let cloudCount = 0;
     let precipitationCount = 0;
 
+    /**
+     * @param {number} kind
+     * @param {number} a
+     * @param {number} b
+     * @param {number} c
+     * @param {number} d
+     * @param {number} [e]
+     */
     const push = (kind, a, b, c, d, e = 0) => {
         if (count >= capacity) return false;
         const index = count * FORECAST_PRIMITIVE_STRIDE;

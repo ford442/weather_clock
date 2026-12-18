@@ -167,6 +167,11 @@ export const SUNDIAL_CONFIG = Object.freeze({
  * @property {() => SundialState} getState Snapshot for `aetherDebug.getSundialState()` and tests.
  */
 
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ */
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 /**
@@ -176,6 +181,11 @@ const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
  */
 const finiteOr = (value, fallback) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback);
 
+/**
+ * @param {number} edge0
+ * @param {number} edge1
+ * @param {number} x
+ */
 const smoothstep = (edge0, edge1, x) => {
     const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
     return t * t * (3 - 2 * t);
@@ -201,7 +211,17 @@ function buildPlateGeometry(profile, thickness) {
     const ab = new THREE.Vector3();
     const ac = new THREE.Vector3();
     const normal = new THREE.Vector3();
+    /**
+     * @param {{n: number, y: number}} point
+     * @param {number} x
+     */
     const vertex = (point, x) => new THREE.Vector3(x, FACE_TOP_Y + point.y, point.n);
+    /**
+     * @param {THREE.Vector3} a
+     * @param {THREE.Vector3} b
+     * @param {THREE.Vector3} c
+     * @param {THREE.Vector3} outward
+     */
     const pushTriangle = (a, b, c, outward) => {
         normal.crossVectors(ab.subVectors(b, a), ac.subVectors(c, a));
         const [second, third] = normal.dot(outward) < 0 ? [c, b] : [b, c];
@@ -600,6 +620,7 @@ export function createSundial() {
 
     /** @returns {SundialState} */
     function getState() {
+        /** @param {{e: number, n: number, y: number}} point */
         const toLocal = (point) => ({ x: point.e, y: FACE_TOP_Y + point.y, z: point.n });
         return {
             latitude: layout.latitudeDeg,

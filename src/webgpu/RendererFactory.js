@@ -90,7 +90,7 @@ export const DEFAULT_OPTIONS = Object.freeze(
  * @property {string|null} adapterName
  * @property {string[]|null} features
  * @property {Record<string, number>|null} limits
- * @property {Record<string, boolean|number|string>|null} contextAttributes
+ * @property {Record<string, boolean|number|string|undefined>|null} contextAttributes
  * @property {ContextPolicy|null} [contextPolicy]
  */
 
@@ -352,20 +352,24 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
     if (!forceWebGL && inspection?.supported && inspection.meetsParticleLimits) {
         try {
             const { WebGPURenderer } = await import('three/webgpu');
-            const renderer = new WebGPURenderer({
-                antialias: options.antialias,
-                alpha: options.alpha,
-                premultipliedAlpha: options.premultipliedAlpha,
-                depth: options.depth,
-                stencil: options.stencil,
-                preserveDrawingBuffer: options.preserveDrawingBuffer,
-                powerPreference: options.powerPreference,
-                logarithmicDepthBuffer: options.logarithmicDepthBuffer,
-                requiredLimits: { ...GPU_PARTICLE_REQUIRED_LIMITS },
-                // Optional: three requests every feature the adapter has, and
-                // only times passes when 'timestamp-query' is among them.
-                trackTimestamp: true
-            });
+            // `premultipliedAlpha` is accepted by the renderer but missing from three's parameter typings.
+            const renderer = new WebGPURenderer(
+                /** @type {import('three/src/renderers/webgpu/WebGPURenderer.js').WebGPURendererParameters} */ ({
+                    antialias: options.antialias,
+                    alpha: options.alpha,
+                    premultipliedAlpha: options.premultipliedAlpha,
+                    depth: options.depth,
+                    stencil: options.stencil,
+                    preserveDrawingBuffer: options.preserveDrawingBuffer,
+                    // 'default' is our own sentinel; three forwards it to the adapter request as-is.
+                    powerPreference: /** @type {GPUPowerPreference|undefined} */ (options.powerPreference),
+                    logarithmicDepthBuffer: options.logarithmicDepthBuffer,
+                    requiredLimits: { ...GPU_PARTICLE_REQUIRED_LIMITS },
+                    // Optional: three requests every feature the adapter has, and
+                    // only times passes when 'timestamp-query' is among them.
+                    trackTimestamp: true
+                })
+            );
 
             await renderer.init();
 
@@ -454,7 +458,8 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
     const gl = renderer.getContext?.();
     const contextAttributes = gl?.getContextAttributes?.() || null;
 
-    lastRendererInfo = {
+    /** @type {RendererInfo} */
+    const webglInfo = {
         contextPolicy: lastContextPolicy,
         backend: 'webgl',
         softwareRenderer,
@@ -484,8 +489,10 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
             : null
     };
 
+    lastRendererInfo = webglInfo;
+
     console.log('[RendererFactory] Using WebGL renderer', softwareRenderer ? '(software)' : '');
-    return { renderer, isWebGPU: false, softwareRenderer, info: lastRendererInfo };
+    return { renderer, isWebGPU: false, softwareRenderer, info: webglInfo };
 }
 
 const FORCE_WEBGL_ONCE_KEY = 'weatherclock_force_webgl_once';
