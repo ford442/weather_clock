@@ -41,6 +41,7 @@ export class GroundReflectionController {
         return this.renderTarget.texture;
     }
 
+    /** @param {number} size */
     setSize(size) {
         this.renderTarget.setSize(size, size);
     }
@@ -73,10 +74,12 @@ export class GroundReflectionController {
         this.mirrorCamera.position.copy(view);
         this.mirrorCamera.up.set(0, 1, 0).applyMatrix4(rotationMatrix).reflect(normal);
         this.mirrorCamera.lookAt(target);
-        this.mirrorCamera.far = camera.far;
-        this.mirrorCamera.near = camera.near;
-        this.mirrorCamera.fov = camera.fov;
-        this.mirrorCamera.aspect = camera.aspect;
+        // The scene camera is always a PerspectiveCamera (Reflector.js does the same cast).
+        const source = /** @type {THREE.PerspectiveCamera} */ (camera);
+        this.mirrorCamera.far = source.far;
+        this.mirrorCamera.near = source.near;
+        this.mirrorCamera.fov = source.fov;
+        this.mirrorCamera.aspect = source.aspect;
         this.mirrorCamera.updateProjectionMatrix();
         this.mirrorCamera.updateMatrixWorld();
 
@@ -99,10 +102,13 @@ export class GroundReflectionController {
             obj.visible = false;
         });
 
-        const currentRenderTarget = renderer.getRenderTarget();
-        renderer.setRenderTarget(this.renderTarget);
-        renderer.render(this.scene, this.mirrorCamera);
-        renderer.setRenderTarget(currentRenderTarget);
+        // Both backends accept a plain `RenderTarget` at runtime; WebGLRenderer's typings only
+        // advertise `WebGLRenderTarget`, so call through the (wider) WebGPU renderer signature.
+        const target = /** @type {import('three/webgpu').WebGPURenderer} */ (renderer);
+        const currentRenderTarget = target.getRenderTarget();
+        target.setRenderTarget(this.renderTarget);
+        target.render(this.scene, this.mirrorCamera);
+        target.setRenderTarget(currentRenderTarget);
 
         hiddenObjects.forEach((obj, i) => {
             obj.visible = previouslyVisible[i];

@@ -49,6 +49,11 @@ export class TimelineController {
         /** @type {((data: import('./DayColumn.js').DayColumnData) => void)|null} */
         this.onDaySelect = null; // Callback when a day is selected
 
+        /** @type {(event: MouseEvent) => void} */
+        this.boundOnMouseMove = this.onMouseMove.bind(this);
+        /** @type {(event: MouseEvent) => void} */
+        this.boundOnClick = this.onClick.bind(this);
+
         this.init();
     }
 
@@ -101,6 +106,8 @@ export class TimelineController {
      * @param {import('./DayColumn.js').DayColumnData[]} days
      */
     createDayColumns(days) {
+        const group = this.timelineGroup;
+        if (!group) return;
         const totalWidth = (days.length - 1) * TIMELINE_CONFIG.columnSpacing;
         const startX = -totalWidth / 2;
 
@@ -123,7 +130,7 @@ export class TimelineController {
                 index
             });
 
-            dayColumn.create(this.timelineGroup);
+            dayColumn.create(group);
             this.dayColumns.push(dayColumn);
         });
 
@@ -141,9 +148,11 @@ export class TimelineController {
         this.dayColumns = [];
 
         // Remove all children from timeline group
-        while (this.timelineGroup.children.length > 0) {
-            const child = this.timelineGroup.children[0];
-            this.timelineGroup.remove(child);
+        const group = this.timelineGroup;
+        if (!group) return;
+        while (group.children.length > 0) {
+            const child = group.children[0];
+            group.remove(child);
         }
     }
 
@@ -152,7 +161,7 @@ export class TimelineController {
      */
     positionTimeline() {
         // Center the timeline at origin, slightly elevated
-        this.timelineGroup.position.set(0, -1, 0);
+        this.timelineGroup?.position.set(0, -1, 0);
     }
 
     /**
@@ -168,9 +177,6 @@ export class TimelineController {
      * Setup mouse/touch interaction
      */
     setupInteraction() {
-        this.boundOnMouseMove = this.onMouseMove.bind(this);
-        this.boundOnClick = this.onClick.bind(this);
-
         window.addEventListener('mousemove', this.boundOnMouseMove);
         window.addEventListener('click', this.boundOnClick);
     }

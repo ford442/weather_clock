@@ -3,7 +3,12 @@ import { getNativeRuntime } from '../native/native-runtime.js';
 
 // --- Shared Resources Manager ---
 const ResourceManager = {
+    /** @type {Record<string, THREE.Texture>} */
     cloudTextures: {},
+    /**
+     * @param {string} [type]  'cumulus' | 'stratus' | 'cirrus'
+     * @returns {THREE.Texture}
+     */
     getCloudTexture: function (type = 'cumulus') {
         if (!this.cloudTextures[type]) {
             if (type === 'stratus') this.cloudTextures[type] = createStratusTexture();

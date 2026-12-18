@@ -62,10 +62,9 @@ if (!workerSource.includes('ZARYA')) {
 const workerKb = ((await stat(resolve(distDir, 'assets', workerFile))).size / 1000).toFixed(2);
 console.log(`Ephemeris worker ${workerFile}: ${workerKb} kB`);
 
-// #152: JS kernels are the source of truth. The WASM loader belongs to the
-// benchmark chunk only; the app chunk must not carry it or import it.
+// #152: JS kernels are the source of truth. The WASM loader lives under bench/
+// and is not on any app import path, so no built chunk may carry it.
 const appSource = await readFile(resolve(distDir, appChunk.file), 'utf8');
-const benchmarkChunkKey = Object.entries(manifest).find(([, chunk]) => chunk.name === 'native-benchmark')?.[0];
-if (/_step_particles|weather-native/.test(appSource) || (benchmarkChunkKey && (appChunk.imports || []).includes(benchmarkChunkKey))) {
-    throw new Error('The boot bundle carries the WASM native loader; keep it in the native-benchmark chunk');
+if (/_step_particles|weather-native/.test(appSource)) {
+    throw new Error('The boot bundle carries the WASM native loader; it belongs to bench/ only');
 }

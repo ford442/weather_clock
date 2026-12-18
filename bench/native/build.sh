@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 EMXX="${EMXX:-em++}"
-OUT_DIR="$ROOT_DIR/native/dist"
+OUT_DIR="$ROOT_DIR/bench/native/dist"
 export EM_CACHE="${EM_CACHE:-$ROOT_DIR/.cache/emscripten}"
 
 mkdir -p "$OUT_DIR"
 
-# Flags (the -std/-W/-f set must match native/compile_flags.txt;
+# Flags (the -std/-W/-f set must match bench/native/compile_flags.txt;
 # CI enforces it with `npm run check:native-flags`):
 # - -msimd128 is an autovectorization *option*: it lets LLVM emit wasm SIMD if it
 #   can. weather_native.cpp is scalar C++ (no <wasm_simd128.h>); it is not a SIMD
@@ -17,7 +17,7 @@ mkdir -p "$OUT_DIR"
 #   BufferAttribute arrays alias HEAPF32 directly, and growing the heap would
 #   silently detach those views. Do not enable growth.
 
-"$EMXX" "$ROOT_DIR/native/weather_native.cpp" \
+"$EMXX" "$ROOT_DIR/bench/native/weather_native.cpp" \
     -std=c++17 -O3 -msimd128 \
     -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
     -sMODULARIZE=1 \
@@ -34,4 +34,4 @@ mkdir -p "$OUT_DIR"
 # Generated glue is imported by checked JavaScript but is not authored source.
 sed -i '1i// @ts-nocheck' "$OUT_DIR/weather-native.mjs"
 
-echo "Built native/dist/weather-native.mjs and weather-native.wasm"
+echo "Built bench/native/dist/weather-native.mjs and weather-native.wasm"

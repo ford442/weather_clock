@@ -6,6 +6,14 @@ import { t } from '../i18n/strings.js';
 /**
  * Wire the photo-capture and time-lapse buttons and return handles used by
  * the keyboard shortcuts and the reduced-motion preference handler.
+ * @param {Object} deps
+ * @param {AppState} deps.state
+ * @param {any} deps.renderer active Three.js renderer (WebGL or WebGPU)
+ * @param {any} deps.pipeline post-processing pipeline
+ * @param {any} deps.animationController
+ * @param {any} deps.modeController
+ * @param {(message: string, type?: string, durationMs?: number) => void} deps.showToast
+ * @param {() => string} [deps.getShareUrl]
  */
 export function setupCapture({
     state,
@@ -69,7 +77,7 @@ export function setupCapture({
     document.getElementById('timelapse-record')?.addEventListener('click', toggleTimelapse);
     document.getElementById('timelapse-cancel')?.addEventListener('click', () => recorder?.cancel());
 
-    const setReducedMotion = (reduced) => {
+    const setReducedMotion = (/** @type {boolean} */ reduced) => {
         const button = document.getElementById('timelapse-record');
         if (button) button.hidden = reduced;
     };

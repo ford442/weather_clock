@@ -29,6 +29,10 @@ const TEMP_ACCENTS = [
     { max: Infinity, r: 212, g: 114, b: 106 } // #D4726A hot
 ];
 
+/**
+ * @param {number} celsius
+ * @returns {{r: number, g: number, b: number}}
+ */
 function getAccentForTemp(celsius) {
     for (const entry of TEMP_ACCENTS) {
         if (celsius < entry.max) {
@@ -39,6 +43,10 @@ function getAccentForTemp(celsius) {
     return { r: last.r, g: last.g, b: last.b };
 }
 
+/**
+ * @param {import('three').Scene} scene
+ * @param {WeatherData|null|undefined} weatherData
+ */
 function deriveSkyColor(scene, weatherData) {
     // Default to midday values
     let sunY = 0.5;
@@ -51,7 +59,9 @@ function deriveSkyColor(scene, weatherData) {
     }
 
     // Sample the sky object's sunPosition uniform if available
-    scene.traverse((obj) => {
+    scene.traverse((node) => {
+        // Duck-typed: only the sky dome's ShaderMaterial carries a `sunPosition` uniform.
+        const obj = /** @type {any} */ (node);
         if (obj.isMesh && obj.material && obj.material.uniforms && obj.material.uniforms.sunPosition) {
             const sunPos = obj.material.uniforms.sunPosition.value;
             if (sunPos) sunY = sunPos.y;
@@ -120,21 +130,31 @@ function deriveSkyColor(scene, weatherData) {
 const PANEL_BG_REFERENCE = { r: 14, g: 16, b: 22 };
 const MIN_TEXT_CONTRAST = 4.5;
 
+/** @param {number} c */
 function srgbChannelToLinear(c) {
     const cs = c / 255;
     return cs <= 0.03928 ? cs / 12.92 : Math.pow((cs + 0.055) / 1.055, 2.4);
 }
 
+/** @param {{r: number, g: number, b: number}} color */
 function relativeLuminance({ r, g, b }) {
     return 0.2126 * srgbChannelToLinear(r) + 0.7152 * srgbChannelToLinear(g) + 0.0722 * srgbChannelToLinear(b);
 }
 
+/**
+ * @param {{r: number, g: number, b: number}} colorA
+ * @param {{r: number, g: number, b: number}} colorB
+ */
 function contrastRatio(colorA, colorB) {
     const lA = relativeLuminance(colorA) + 0.05;
     const lB = relativeLuminance(colorB) + 0.05;
     return lA > lB ? lA / lB : lB / lA;
 }
 
+/**
+ * @param {{r: number, g: number, b: number}} color
+ * @param {{r: number, g: number, b: number}} [background]
+ */
 function clampAccentForContrast(color, background = PANEL_BG_REFERENCE) {
     let { r, g, b } = color;
     let iterations = 0;
@@ -149,8 +169,10 @@ function clampAccentForContrast(color, background = PANEL_BG_REFERENCE) {
 
 // Active alerts pulse --accent brightness. Watch / warning / emergency each get
 // their own pulse rate and amplitude (see getAlertTierTheme).
+/** @type {Record<'watch'|'warning'|'emergency', number>} */
 const TIER_RANK = { watch: 0, warning: 1, emergency: 2 };
 
+/** @param {WeatherData|null|undefined} weatherData */
 function getAlertPulse(weatherData) {
     const alerts = weatherData?.alerts;
     if (!alerts || alerts.length === 0) return { factor: 0, boost: 0 };
@@ -165,9 +187,9 @@ function getAlertPulse(weatherData) {
 
 /**
  * Sample the 3D scene atmosphere and drive CSS custom properties.
- * @param {import('three').WebGLRenderer} renderer
+ * @param {import('three').WebGLRenderer|import('three/webgpu').WebGPURenderer|null} renderer
  * @param {import('three').Scene} scene
- * @param {Object} weatherData
+ * @param {WeatherData|null|undefined} weatherData
  */
 export function updateAtmosphereTheme(renderer, scene, weatherData) {
     if (!document.documentElement) return;

@@ -52,9 +52,16 @@ export class PlanetLayer extends SkyLayer {
         this._labelsBuilt = false;
         /** @type {Date} */
         this._date = new Date();
-        this._buildPoints();
+        const built = this._buildPoints();
+        this.geometry = built.geometry;
+        this.material = built.material;
+        this.points = built.points;
     }
 
+    /**
+     * Allocate the planet batch for the current set and mount it.
+     * @returns {{geometry: THREE.BufferGeometry, material: THREE.Material, points: THREE.Points|THREE.Sprite}}
+     */
     _buildPoints() {
         const count = this.ids.length;
         const radius = this.context.radius;
@@ -63,27 +70,21 @@ export class PlanetLayer extends SkyLayer {
         geometry.setAttribute('size', new THREE.BufferAttribute(new Float32Array(count), 1));
         geometry.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
 
-        /** CPU-side planet data; the drawable reads from it on either backend. */
-        this.geometry = geometry;
         const modules = this.context.nodeModules();
         if (modules) {
             // Rebuilt after WebGPU init (a new planet set): go straight to sprites
             // so a WebGL material never reaches the WebGPU renderer.
             const { drawable, material } = createSizedSprites(geometry, modules, radius);
-            /** @type {THREE.Material} */
-            this.material = /** @type {any} */ (material);
-            /** @type {THREE.Points|THREE.Sprite} */
-            this.points = drawable;
             this.context.parent.add(drawable);
-            return;
+            return { geometry, material, points: drawable };
         }
         const material = createStarFieldMaterial();
         material.uniforms.uHorizonRadius.value = radius;
-        this.material = material;
-        this.points = new THREE.Points(geometry, material);
-        this.points.renderOrder = -1;
-        this.points.frustumCulled = false;
-        this.context.parent.add(this.points);
+        const points = new THREE.Points(geometry, material);
+        points.renderOrder = -1;
+        points.frustumCulled = false;
+        this.context.parent.add(points);
+        return { geometry, material, points };
     }
 
     /**
@@ -95,7 +96,10 @@ export class PlanetLayer extends SkyLayer {
         this.ids = ids.slice();
         this.disposeLabels();
         disposeBatch(this.context.parent, /** @type {any} */ (this.points), this.geometry);
-        this._buildPoints();
+        const built = this._buildPoints();
+        this.geometry = built.geometry;
+        this.material = built.material;
+        this.points = built.points;
         this._refresh(this._date, true);
         // Labels were torn down with the old set; rebuild them if they were on.
         if (this.showLabels && this.tier?.labels) this._ensureLabels();

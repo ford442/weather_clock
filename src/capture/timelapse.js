@@ -6,6 +6,9 @@ import { t } from '../i18n/strings.js';
 /**
  * Pick the first MIME type the browser can record, or null.
  * Pure (the support check is injected) so it is unit-testable.
+ * @param {string[]} candidates
+ * @param {(type: string) => boolean} isTypeSupported
+ * @returns {string|null}
  */
 export function pickSupportedMimeType(candidates, isTypeSupported) {
     return candidates.find((type) => isTypeSupported(type)) || null;
@@ -30,7 +33,9 @@ export class TimelapseRecorder {
         this.showToast = showToast;
         this._recording = false;
         this._cancelled = false;
+        /** @type {{simulationTime: Date, isTimeWarping: boolean, timeSpeed: number}|null} */
         this._savedState = null;
+        /** @type {MediaStream|null} */
         this._stream = null;
         this._lastPercent = -1;
     }
@@ -49,7 +54,7 @@ export class TimelapseRecorder {
             this.showToast(t('videoRecordingUnsupported'), 'error');
             return;
         }
-        const mimeType = pickSupportedMimeType(TIMELAPSE_CONFIG.mimeCandidates, (type) =>
+        const mimeType = pickSupportedMimeType(TIMELAPSE_CONFIG.mimeCandidates, (/** @type {string} */ type) =>
             MediaRecorder.isTypeSupported(type)
         );
         if (!mimeType) {
@@ -83,6 +88,7 @@ export class TimelapseRecorder {
                 mimeType,
                 videoBitsPerSecond: TIMELAPSE_CONFIG.videoBitsPerSecond
             });
+            /** @type {Blob[]} */
             const chunks = [];
             recorder.ondataavailable = (event) => {
                 if (event.data?.size) chunks.push(event.data);
@@ -123,7 +129,7 @@ export class TimelapseRecorder {
                 const blob = new Blob(chunks, { type: mimeType.split(';')[0] });
                 if (blob.size > 0) {
                     const date = this._savedState.simulationTime;
-                    const pad = (n) => String(n).padStart(2, '0');
+                    const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
                     const stamp = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
                     const filename = `${CAPTURE_CONFIG.filenamePrefix}-timelapse-${stamp}.webm`;
                     const result = await shareOrDownload(blob, filename);
@@ -159,11 +165,13 @@ export class TimelapseRecorder {
         this._recording = false;
     }
 
+    /** @param {boolean} visible */
     _setProgressVisible(visible) {
         const pill = document.getElementById('timelapse-progress');
         if (pill) pill.hidden = !visible;
     }
 
+    /** @param {number} fraction 0..1 */
     _updateProgress(fraction) {
         const percent = Math.round(fraction * 100);
         if (percent === this._lastPercent) return; // throttle DOM writes

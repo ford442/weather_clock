@@ -17,6 +17,7 @@ import {
 
 const NOISE_BUFFER_SECONDS = 4;
 
+/** @param {AudioContext} ctx @param {number} [seconds] */
 function createNoiseBuffer(ctx, seconds = NOISE_BUFFER_SECONDS) {
     const length = Math.floor(ctx.sampleRate * seconds);
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
@@ -27,6 +28,7 @@ function createNoiseBuffer(ctx, seconds = NOISE_BUFFER_SECONDS) {
     return buffer;
 }
 
+/** @param {AudioContext} ctx @param {number} [seconds] */
 function createPinkNoiseBuffer(ctx, seconds = NOISE_BUFFER_SECONDS) {
     const length = Math.floor(ctx.sampleRate * seconds);
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
@@ -53,6 +55,7 @@ function createPinkNoiseBuffer(ctx, seconds = NOISE_BUFFER_SECONDS) {
     return buffer;
 }
 
+/** @param {AudioContext} ctx @param {AudioBuffer} buffer */
 function loopingSource(ctx, buffer) {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -204,12 +207,14 @@ export class AmbienceEngine {
         }
     }
 
+    /** @param {boolean} muted */
     setMuted(muted) {
         this.muted = muted;
         if (this.started) this._applyMute();
     }
 
     /** Reduced-motion preference heavily attenuates ambience without a separate mute state. */
+    /** @param {boolean} reducedMotion */
     setReducedMotion(reducedMotion) {
         this.reducedMotion = reducedMotion;
         if (this.started && !this.muted) {
@@ -218,6 +223,7 @@ export class AmbienceEngine {
         }
     }
 
+    /** @param {number} volume */
     setVolume(volume) {
         this.volume = clamp01(volume);
         if (this.started && !this.muted) {
@@ -253,6 +259,7 @@ export class AmbienceEngine {
         };
     }
 
+    /** @param {number} intensity */
     _triggerThunder(intensity) {
         // Only ever called from update() after a `!this.ctx` early return.
         const ctx = /** @type {AudioContext} */ (this.ctx);
@@ -260,7 +267,7 @@ export class AmbienceEngine {
         const startAt = ctx.currentTime + distance;
 
         const source = ctx.createBufferSource();
-        source.buffer = this.thunderNoiseBuffer;
+        source.buffer = this.thunderNoiseBuffer ?? null;
 
         const lowpass = ctx.createBiquadFilter();
         lowpass.type = 'lowpass';

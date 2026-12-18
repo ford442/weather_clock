@@ -178,7 +178,9 @@ export class MiniParticleSystem {
         this.condition = condition;
         this.parentMesh = parentMesh;
         this.radius = radius;
+        /** @type {THREE.Object3D|null} Points, LineSegments, or a Group depending on condition. */
         this.mesh = null;
+        /** @type {{mesh: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>, basePos: THREE.Vector3, speed: number}[]} */
         this.particles = [];
         this.time = 0;
 
@@ -359,6 +361,10 @@ export class MiniParticleSystem {
         this.stormCloud = cloudMesh;
     }
 
+    /**
+     * @param {number} delta - Seconds since the previous frame.
+     * @param {number} time - Accumulated column time in seconds.
+     */
     update(delta, time) {
         this.time += delta;
         if (!this.mesh) return;
@@ -382,19 +388,28 @@ export class MiniParticleSystem {
         }
     }
 
-    updateSparkle(delta, time) {
+    /**
+     * @param {number} _delta
+     * @param {number} time
+     */
+    updateSparkle(_delta, time) {
         // Twinkle effect
-        const phases = this.mesh.geometry.attributes.phase.array;
-        const positions = this.mesh.geometry.attributes.position.array;
+        const mesh = /** @type {THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>} */ (this.mesh);
+        const phases = mesh.geometry.attributes.phase.array;
+        const positions = mesh.geometry.attributes.position.array;
 
         for (let i = 0; i < phases.length; i++) {
             positions[i * 3 + 1] += Math.sin(time * 2 + phases[i]) * 0.01;
         }
 
-        this.mesh.geometry.attributes.position.needsUpdate = true;
-        this.mesh.material.opacity = 0.4 + Math.sin(time * 2) * 0.2;
+        mesh.geometry.attributes.position.needsUpdate = true;
+        mesh.material.opacity = 0.4 + Math.sin(time * 2) * 0.2;
     }
 
+    /**
+     * @param {number} _delta
+     * @param {number} time
+     */
     updateClouds(_delta, time) {
         // Gentle bobbing
         this.particles.forEach((p, i) => {
@@ -402,11 +417,16 @@ export class MiniParticleSystem {
         });
     }
 
+    /**
+     * @param {number} _delta
+     * @param {number} _time
+     */
     updateRain(_delta, _time) {
         const velocities = this.velocities;
         if (!velocities) return;
 
-        const positions = this.mesh.geometry.attributes.position.array;
+        const mesh = /** @type {THREE.LineSegments} */ (this.mesh);
+        const positions = mesh.geometry.attributes.position.array;
 
         for (let i = 0; i < velocities.length; i++) {
             const i6 = i * 6;
@@ -422,12 +442,17 @@ export class MiniParticleSystem {
             }
         }
 
-        this.mesh.geometry.attributes.position.needsUpdate = true;
+        mesh.geometry.attributes.position.needsUpdate = true;
     }
 
-    updateSnow(delta, time) {
-        const positions = this.mesh.geometry.attributes.position.array;
-        const phases = this.mesh.geometry.attributes.phase.array;
+    /**
+     * @param {number} _delta
+     * @param {number} time
+     */
+    updateSnow(_delta, time) {
+        const mesh = /** @type {THREE.Points} */ (this.mesh);
+        const positions = mesh.geometry.attributes.position.array;
+        const phases = mesh.geometry.attributes.phase.array;
 
         for (let i = 0; i < phases.length; i++) {
             const i3 = i * 3;
@@ -450,9 +475,13 @@ export class MiniParticleSystem {
             }
         }
 
-        this.mesh.geometry.attributes.position.needsUpdate = true;
+        mesh.geometry.attributes.position.needsUpdate = true;
     }
 
+    /**
+     * @param {number} delta
+     * @param {number} time
+     */
     updateStorm(delta, time) {
         // Update rain
         this.updateRain(delta, time);
@@ -470,12 +499,14 @@ export class MiniParticleSystem {
 
     dispose() {
         if (this.mesh) {
-            if (this.mesh.geometry) this.mesh.geometry.dispose();
-            if (this.mesh.material) {
-                if (Array.isArray(this.mesh.material)) {
-                    this.mesh.material.forEach((m) => m.dispose());
+            // `mesh` is a Points/LineSegments (geometry + material) or a Group (neither).
+            const disposable = /** @type {Partial<THREE.Mesh>} */ (this.mesh);
+            if (disposable.geometry) disposable.geometry.dispose();
+            if (disposable.material) {
+                if (Array.isArray(disposable.material)) {
+                    disposable.material.forEach((m) => m.dispose());
                 } else {
-                    this.mesh.material.dispose();
+                    disposable.material.dispose();
                 }
             }
             this.parentMesh.remove(this.mesh);
@@ -594,13 +625,17 @@ export class PressureRing {
         this.baseOpacity = 0;
         this.pulseSpeed = 0;
         this.pulseAmount = 0;
-        /** @type {THREE.Mesh|null} */
+        /** @type {THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>|null} */
         this.mesh = null;
-        /** @type {THREE.Mesh|null} */
+        /** @type {THREE.Mesh<THREE.TorusGeometry, THREE.MeshBasicMaterial>|null} */
         this.glowMesh = null;
         this.init(radius, height);
     }
 
+    /**
+     * @param {number} radius
+     * @param {number} height
+     */
     init(radius, height) {
         const anomaly = this.anomaly;
         const lowness = Math.max(0, -anomaly);
@@ -799,7 +834,7 @@ export class TrendIndicator {
      * @param {number} delta - Seconds since the previous frame.
      */
     update(delta) {
-        if (!this.group || !this.texture) return;
+        if (!this.group || !this.texture || !this.material) return;
         this.time += delta;
         // Chevrons travel the way the temperature is going: up as it warms, down as it cools.
         this.texture.offset.y += delta * (0.12 + this.strength * 0.3) * (this.direction > 0 ? 1 : -1);

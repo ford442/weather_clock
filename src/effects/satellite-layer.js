@@ -111,13 +111,26 @@ export class SatelliteLayer {
         this.group.visible = false;
         this.parent.add(this.group);
 
-        this._buildPoints();
-        this._buildTrail();
+        const built = this._buildPoints(null);
+        /** CPU-side instance data; the drawable reads it on either backend. */
+        this.geometry = built.geometry;
+        /** @type {THREE.Material} */
+        this.material = built.material;
+        /** @type {THREE.Points|THREE.Sprite} */
+        this.points = built.points;
+        const trail = this._buildTrail();
+        this.trailMaterial = trail.material;
+        this.trail = trail.line;
     }
 
     // ── Geometry construction ────────────────────────────────────────────────
 
-    _buildPoints() {
+    /**
+     * Allocate the point buffers and mount their drawable. The caller adopts the result.
+     * @param {THREE.Material|null} previousMaterial - The WebGL material to reuse across a regrow.
+     * @returns {{geometry: THREE.BufferGeometry, material: THREE.Material, points: THREE.Points|THREE.Sprite}}
+     */
+    _buildPoints(previousMaterial) {
         const capacity = Math.max(1, this.catalog.tracked) + RIBBON_CAPACITY;
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(capacity * 3), 3));
@@ -125,27 +138,22 @@ export class SatelliteLayer {
         geometry.setAttribute('aColor', new THREE.BufferAttribute(new Float32Array(capacity * 3), 3));
         geometry.setDrawRange(0, 0);
 
-        /** CPU-side instance data; the drawable reads it on either backend. */
-        this.geometry = geometry;
         const modules = this._nodeModules;
         if (modules) {
             // Regrown after WebGPU init: straight to sprites.
-            this.material?.dispose();
+            previousMaterial?.dispose();
             const sprites = createSizedSprites(geometry, modules, this.radius, { twinkle: false });
-            /** @type {THREE.Material} */
-            this.material = /** @type {any} */ (sprites.material);
-            /** @type {THREE.Points|THREE.Sprite} */
-            this.points = sprites.drawable;
-            this.group.add(this.points);
-            this._syncCount();
-            return;
+            this.group.add(sprites.drawable);
+            return { geometry, material: sprites.material, points: sprites.drawable };
         }
-        this.material = this.material ?? createStarFieldMaterial({ twinkle: false });
-        this._setUniform('uHorizonRadius', this.radius);
-        this.points = new THREE.Points(geometry, this.material);
-        this.points.renderOrder = -1;
-        this.points.frustumCulled = false;
-        this.group.add(this.points);
+        const material = previousMaterial ?? createStarFieldMaterial({ twinkle: false });
+        const uniforms = /** @type {any} */ (material).uniforms;
+        if (uniforms?.uHorizonRadius) uniforms.uHorizonRadius.value = this.radius;
+        const points = new THREE.Points(geometry, material);
+        points.renderOrder = -1;
+        points.frustumCulled = false;
+        this.group.add(points);
+        return { geometry, material, points };
     }
 
     /** Publish the instance count (satellites + ribbon beads) to the drawable. */
@@ -155,6 +163,7 @@ export class SatelliteLayer {
         if (this._sprites) /** @type {THREE.Sprite} */ (this.points).count = count;
     }
 
+    /** @returns {{material: THREE.LineBasicMaterial, line: THREE.Line}} */
     _buildTrail() {
         const count = SATELLITE_LAYER_CONFIG.trailSamples;
         const geometry = new THREE.BufferGeometry();
@@ -164,7 +173,7 @@ export class SatelliteLayer {
         // Additive, with the fade carried in the vertex colour: a tail that
         // dims to black adds nothing, on either backend, without needing
         // per-vertex alpha.
-        this.trailMaterial = new THREE.LineBasicMaterial({
+        const material = new THREE.LineBasicMaterial({
             vertexColors: true,
             transparent: true,
             opacity: 0,
@@ -172,11 +181,12 @@ export class SatelliteLayer {
             depthWrite: false,
             fog: false
         });
-        this.trail = new THREE.Line(geometry, this.trailMaterial);
-        this.trail.renderOrder = -1;
-        this.trail.frustumCulled = false;
-        this.trail.visible = false;
-        this.group.add(this.trail);
+        const line = new THREE.Line(geometry, material);
+        line.renderOrder = -1;
+        line.frustumCulled = false;
+        line.visible = false;
+        this.group.add(line);
+        return { material, line };
     }
 
     /**
@@ -202,7 +212,11 @@ export class SatelliteLayer {
         if (this.catalog.tracked > capacity) {
             this.group.remove(this.points);
             this.geometry.dispose();
-            this._buildPoints();
+            const built = this._buildPoints(this.material);
+            this.geometry = built.geometry;
+            this.material = built.material;
+            this.points = built.points;
+            if (this._nodeModules) this._syncCount();
         }
         this._resetSamples();
         if (Number.isFinite(this._date)) this.setDate(this._date, this._observer);

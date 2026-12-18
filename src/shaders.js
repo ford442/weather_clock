@@ -113,6 +113,7 @@ export const cloudShaderInjection = {
         uAmbientColor: { value: new THREE.Color(0xffffff) },
         uCloudColor: { value: new THREE.Color(0xffffff) } // Base cloud tint
     },
+    /** @param {import('three').WebGLProgramParametersWithUniforms} shader */
     onBeforeCompile: (shader) => {
         // Link uniforms
         Object.assign(shader.uniforms, cloudShaderInjection.uniforms);

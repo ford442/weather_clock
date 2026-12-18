@@ -18,7 +18,7 @@ export async function shareOrDownload(blob, filename, { url } = {}) {
             await navigator.share(data);
             return 'shared';
         } catch (error) {
-            if (error?.name === 'AbortError') return 'aborted';
+            if (/** @type {Error|undefined} */ (error)?.name === 'AbortError') return 'aborted';
             // Fall through to a regular download on share failure.
         }
     }

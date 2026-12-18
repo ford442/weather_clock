@@ -44,10 +44,11 @@ export class SeasonalFoliageSystem {
         this.season = 'summer';
         this.particleDivisor = 1;
 
-        this._buildGrass();
-        this._buildLeaves();
+        this.grassMesh = this._buildGrass();
+        this.leafMesh = this._buildLeaves();
     }
 
+    /** @returns {THREE.InstancedMesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>} */
     _buildGrass() {
         const bladeGeometry = new THREE.PlaneGeometry(0.06, 0.22);
         bladeGeometry.translate(0, 0.11, 0);
@@ -56,8 +57,8 @@ export class SeasonalFoliageSystem {
             side: THREE.DoubleSide
         });
 
-        this.grassMesh = new THREE.InstancedMesh(bladeGeometry, material, BASE_GRASS_INSTANCES);
-        this.grassMesh.frustumCulled = false;
+        const grassMesh = new THREE.InstancedMesh(bladeGeometry, material, BASE_GRASS_INSTANCES);
+        grassMesh.frustumCulled = false;
 
         const dummy = new THREE.Object3D();
         for (let i = 0; i < BASE_GRASS_INSTANCES; i++) {
@@ -68,13 +69,15 @@ export class SeasonalFoliageSystem {
             const scale = 0.7 + Math.random() * 0.6;
             dummy.scale.setScalar(scale);
             dummy.updateMatrix();
-            this.grassMesh.setMatrixAt(i, dummy.matrix);
+            grassMesh.setMatrixAt(i, dummy.matrix);
         }
-        this.grassMesh.instanceMatrix.needsUpdate = true;
-        this.grassMesh.count = BASE_GRASS_INSTANCES;
-        this.scene.add(this.grassMesh);
+        grassMesh.instanceMatrix.needsUpdate = true;
+        grassMesh.count = BASE_GRASS_INSTANCES;
+        this.scene.add(grassMesh);
+        return grassMesh;
     }
 
+    /** @returns {THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>} */
     _buildLeaves() {
         const geometry = new THREE.BufferGeometry();
         const positions = new Float32Array(BASE_LEAF_PARTICLES * 3);
@@ -97,12 +100,18 @@ export class SeasonalFoliageSystem {
             depthWrite: false
         });
 
-        this.leafMesh = new THREE.Points(geometry, material);
-        this.leafMesh.frustumCulled = false;
-        this.leafMesh.visible = false;
-        this.scene.add(this.leafMesh);
+        const leafMesh = new THREE.Points(geometry, material);
+        leafMesh.frustumCulled = false;
+        leafMesh.visible = false;
+        this.scene.add(leafMesh);
+        return leafMesh;
     }
 
+    /**
+     * @param {number} i
+     * @param {Float32Array} positions
+     * @param {Float32Array} velocities
+     */
     _resetLeaf(i, positions, velocities) {
         const angle = Math.random() * Math.PI * 2;
         const radius = Math.random() * this.groundRadius;
@@ -114,11 +123,16 @@ export class SeasonalFoliageSystem {
         velocities[i * 3 + 2] = (Math.random() - 0.5) * 0.3;
     }
 
+    /**
+     * @param {string} tier quality tier (unused; the divisor carries the budget)
+     * @param {number} [particleDivisor]
+     */
     setQuality(tier, particleDivisor = 1) {
         this.particleDivisor = Math.max(1, particleDivisor);
         this.grassMesh.count = Math.floor(BASE_GRASS_INSTANCES / this.particleDivisor);
     }
 
+    /** @param {number} latitude */
     setLatitude(latitude) {
         this._latitude = latitude;
     }

@@ -8,7 +8,7 @@ import {
     stepParticlesJS
 } from '../native/js-kernels.js';
 import { getNativeRuntime, resetNativeRuntimeForTests } from '../native/native-runtime.js';
-import { getRequestedNativeKernels, initializeNativeRuntime } from '../native/wasm-runtime.js';
+import { getRequestedNativeKernels, initializeNativeRuntime } from '../../bench/wasm-runtime.js';
 
 afterEach(() => {
     resetNativeRuntimeForTests();
@@ -19,7 +19,10 @@ describe('native runtime boot graph', () => {
     it('the boot runtime is JavaScript and carries no WASM loader', async () => {
         expect(getNativeRuntime().backend).toBe('js');
         const { readFileSync } = await import('node:fs');
-        const source = readFileSync(new URL('../native/native-runtime.js', import.meta.url), 'utf8');
+        // JSDoc `import('...')` type references are comments, not loaders.
+        const source = readFileSync(new URL('../native/native-runtime.js', import.meta.url), 'utf8')
+            .replace(/\/\*[\s\S]*?\*\//g, '')
+            .replace(/\/\/.*$/gm, '');
         expect(source).not.toMatch(/import\s*\(|from '[^']*(weather-native|wasm-runtime)/);
     });
 });

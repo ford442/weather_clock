@@ -5,18 +5,27 @@ import { disposeDailyPreview, renderDailyPreview } from './DailyPreview.js';
 import { formatDate } from '../i18n/strings.js';
 
 export class ForecastUI {
+    /**
+     * @param {HTMLElement} container
+     * @param {import('./ForecastController.js').ForecastController|null} controller
+     */
     constructor(container, controller) {
         this.container = container;
         this.controller = controller;
         /** @type {HTMLDivElement[]} */
         this.cards = [];
+        /** @type {HTMLElement|null} */
         this.scrubberEl = null;
+        /** @type {HTMLElement|null} */
+        this.cardsContainer = null;
         this.currentIndex = 0;
+        /** @type {number|null} */
         this.previewAnimationId = null;
         this.lastPreviewDraw = 0;
         this.previewFrameCount = 0;
         this.previewLastMetricsAt = performance.now?.() ?? Date.now();
         this.previewMetrics = { fps: 0, drawnCanvases: 0, mode: 'static' };
+        /** @type {IntersectionObserver|null} */
         this.visibilityObserver = null;
 
         this.init();
@@ -50,14 +59,14 @@ export class ForecastUI {
         this.scrubberEl = this.container.querySelector('#forecast-scrubber');
 
         // scrubber listeners (wired after data)
-        const hourInput = this.container.querySelector('#vignette-hour');
+        const hourInput = /** @type {HTMLInputElement|null} */ (this.container.querySelector('#vignette-hour'));
         const label = this.container.querySelector('#vignette-hour-label');
         const noonBtn = this.container.querySelector('#vignette-noon');
         const playBtn = this.container.querySelector('#vignette-play');
 
         if (hourInput) {
             hourInput.addEventListener('input', (e) => {
-                const h = parseFloat(e.target.value);
+                const h = parseFloat(/** @type {HTMLInputElement} */ (e.target).value);
                 if (this.controller) this.controller.setVignetteHour(h);
                 if (label) label.textContent = this.formatHour(h);
                 // Parent (later Mode/animation) listens to controller or dispatches custom
@@ -67,7 +76,7 @@ export class ForecastUI {
         if (noonBtn) {
             noonBtn.addEventListener('click', () => {
                 if (this.controller) this.controller.setVignetteHour(12);
-                if (hourInput) hourInput.value = 12;
+                if (hourInput) hourInput.value = String(12);
                 if (label) label.textContent = '12:00';
                 this.container.dispatchEvent(new CustomEvent('vignettehourchange', { detail: { hour: 12 } }));
             });
@@ -127,10 +136,12 @@ export class ForecastUI {
         if (this.scrubberEl) this.scrubberEl.style.display = 'none';
     }
 
+    /** @param {Array<DailyForecastDay|TimelineDayData>} days */
     renderCards(days) {
-        if (!this.cardsContainer) return;
+        const cardsContainer = this.cardsContainer;
+        if (!cardsContainer) return;
         this.disposePreviewBuffers();
-        this.cardsContainer.innerHTML = '';
+        cardsContainer.innerHTML = '';
         this.cards = [];
 
         days.forEach((day, i) => {
@@ -158,7 +169,9 @@ export class ForecastUI {
             if (cv) {
                 try {
                     const rep = this.controller?.timelineData?.getRepresentativeTimeForDay
-                        ? this.controller.timelineData.getRepresentativeTimeForDay(day)
+                        ? this.controller.timelineData.getRepresentativeTimeForDay(
+                              /** @type {TimelineDayData} */ (day) // only reads date/hourly, which both row shapes carry
+                          )
                         : null;
                     renderDailyPreview(cv, day, rep);
                 } catch (e) {
@@ -182,8 +195,8 @@ export class ForecastUI {
                 }
             });
 
-            el._dayData = day;
-            this.cardsContainer.appendChild(el);
+            el._dayData = /** @type {DailyForecastDay} */ (day); // _dayData is only read back into preview rendering, which accepts both shapes
+            cardsContainer.appendChild(el);
             this.cards.push(el);
         });
 
@@ -193,6 +206,7 @@ export class ForecastUI {
         this.startPreviewAnimation();
     }
 
+    /** @param {number} index */
     highlightCard(index) {
         this.cards.forEach((c, i) => c.classList.toggle('focused', i === index));
         this.currentIndex = index;
@@ -200,6 +214,7 @@ export class ForecastUI {
         if (this.scrubberEl) this.scrubberEl.style.display = '';
     }
 
+    /** @param {number} index */
     focusCard(index) {
         const nextIndex = Math.max(0, Math.min(this.cards.length - 1, index));
         this.currentIndex = nextIndex;
@@ -208,15 +223,17 @@ export class ForecastUI {
         this.cards[nextIndex]?.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     }
 
+    /** @param {number} hour */
     updateHourControl(hour) {
-        const hourInput = this.container.querySelector('#vignette-hour');
+        const hourInput = /** @type {HTMLInputElement|null} */ (this.container.querySelector('#vignette-hour'));
         const label = this.container.querySelector('#vignette-hour-label');
         if (hourInput && Math.abs(parseFloat(hourInput.value) - hour) > 0.05) {
-            hourInput.value = hour;
+            hourInput.value = String(hour);
         }
         if (label) label.textContent = this.formatHour(hour);
     }
 
+    /** @param {number} h */
     formatHour(h) {
         const hh = Math.floor(h);
         const mm = Math.floor((h - hh) * 60);
@@ -296,6 +313,7 @@ export class ForecastUI {
             this.previewAnimationId = null;
         }
 
+        /** @param {number} timeMs */
         const animate = (timeMs) => {
             const reducedMotion =
                 document.body.classList.contains('reduced-motion') ||
@@ -309,7 +327,9 @@ export class ForecastUI {
                     const day = card._dayData;
                     if (!canvas || !day) continue;
                     const rep = this.controller?.timelineData?.getRepresentativeTimeForDay
-                        ? this.controller.timelineData.getRepresentativeTimeForDay(day)
+                        ? this.controller.timelineData.getRepresentativeTimeForDay(
+                              /** @type {TimelineDayData} */ (/** @type {unknown} */ (day))
+                          )
                         : null;
                     renderDailyPreview(canvas, day, rep, 40.7, -74, timeMs);
                     drawn += 1;

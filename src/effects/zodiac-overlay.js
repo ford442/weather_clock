@@ -93,46 +93,54 @@ export class ZodiacOverlay {
         this.group.visible = false;
         this.parent.add(this.group);
 
-        this._buildEcliptic();
-        this._buildCuspTicks();
+        const ecliptic = this._buildEcliptic();
+        this.eclipticMaterial = ecliptic.material;
+        this.eclipticLine = ecliptic.line;
+        const cusps = this._buildCuspTicks();
+        this.cuspMaterial = cusps.material;
+        this.cuspTicks = cusps.line;
     }
 
     // ── Geometry construction ────────────────────────────────────────────────
 
+    /** @returns {{material: THREE.LineBasicMaterial, line: THREE.LineLoop}} */
     _buildEcliptic() {
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute(
             'position',
             new THREE.BufferAttribute(new Float32Array(ZODIAC_CONFIG.eclipticSegments * 3), 3)
         );
-        this.eclipticMaterial = new THREE.LineBasicMaterial({
+        const material = new THREE.LineBasicMaterial({
             color: LINE_COLOR,
             transparent: true,
             opacity: 0,
             depthWrite: false,
             fog: false
         });
-        this.eclipticLine = new THREE.LineLoop(geometry, this.eclipticMaterial);
-        this.eclipticLine.renderOrder = -1;
-        this.eclipticLine.frustumCulled = false;
-        this.group.add(this.eclipticLine);
+        const line = new THREE.LineLoop(geometry, material);
+        line.renderOrder = -1;
+        line.frustumCulled = false;
+        this.group.add(line);
+        return { material, line };
     }
 
+    /** @returns {{material: THREE.LineBasicMaterial, line: THREE.LineSegments}} */
     _buildCuspTicks() {
         const geometry = new THREE.BufferGeometry();
         // Two endpoints per sign boundary.
         geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ZODIAC_SIGNS.length * 2 * 3), 3));
-        this.cuspMaterial = new THREE.LineBasicMaterial({
+        const material = new THREE.LineBasicMaterial({
             color: LINE_COLOR,
             transparent: true,
             opacity: 0,
             depthWrite: false,
             fog: false
         });
-        this.cuspTicks = new THREE.LineSegments(geometry, this.cuspMaterial);
-        this.cuspTicks.renderOrder = -1;
-        this.cuspTicks.frustumCulled = false;
-        this.group.add(this.cuspTicks);
+        const line = new THREE.LineSegments(geometry, material);
+        line.renderOrder = -1;
+        line.frustumCulled = false;
+        this.group.add(line);
+        return { material, line };
     }
 
     /**
@@ -381,8 +389,9 @@ export class ZodiacOverlay {
         for (const object of [this.eclipticLine, this.cuspTicks]) {
             this.group.remove(object);
             object.geometry.dispose();
-            object.material.dispose();
         }
+        this.eclipticMaterial.dispose();
+        this.cuspMaterial.dispose();
         this.parent.remove(this.group);
     }
 }

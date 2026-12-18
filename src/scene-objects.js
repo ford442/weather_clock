@@ -55,6 +55,12 @@ export function setupMoon() {
  *
  * Everything else (clouds, stars, ground, sundial) is one class per feature that
  * swaps its material in `initWebGPU()`. See `docs/WEBGPU_ARCHITECTURE.md`.
+ *
+ * @param {THREE.Scene} scene
+ * @param {ReturnType<typeof createSundial>} sundial
+ * @param {THREE.Camera} camera
+ * @param {boolean} [isWebGPU]
+ * @param {import('three/webgpu').WebGPURenderer|null} [renderer]
  */
 export async function setupWeatherEffects(scene, sundial, camera, isWebGPU = false, renderer = null) {
     const quality = getQualityTier();
@@ -93,6 +99,10 @@ export async function setupGroundEffects(scene, ground, sundial, camera, rendere
     return groundEffects;
 }
 
+/**
+ * @param {import('three').Scene} scene
+ * @param {{sky: import('three').Object3D, sundial: ReturnType<typeof createSundial>, moonGroup: import('three').Object3D, ground?: ReturnType<typeof createGround>|null}} objects
+ */
 export function addToScene(scene, { sky, sundial, moonGroup, ground }) {
     scene.add(sky);
     scene.add(sundial.group);

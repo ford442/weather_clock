@@ -79,11 +79,18 @@ export const SUNDIAL_ASTRONOMY_CONFIG = Object.freeze({
  * @property {number} [edgeOffset] East offset of the casting edge: −½ plate thickness in the morning, +½ after noon.
  */
 
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ */
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
+/** @param {Date|number|string} date */
 const toMillis = (date) => (date instanceof Date ? date.getTime() : Number(date));
 
 /** Wrap hours into [0, 24). */
+/** @param {number} hours */
 const wrapHours = (hours) => ((hours % 24) + 24) % 24;
 
 /**

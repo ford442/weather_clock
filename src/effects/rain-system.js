@@ -13,6 +13,11 @@ import { SCENE_LAYOUT } from '../scene-layout.js';
  * intentionally has no `initWebGPU()`. See `docs/WEBGPU_ARCHITECTURE.md`.
  */
 export class RainSystem extends ParticleSystemBase {
+    /**
+     * @param {THREE.Scene} scene
+     * @param {import('../scene-layout.js').SceneZoneBounds|null|undefined} [zone]
+     * @param {number} [maxParticles]
+     */
     constructor(scene, zone, maxParticles = 1500) {
         super(scene);
         this.currentIntensity = 0;
@@ -33,6 +38,7 @@ export class RainSystem extends ParticleSystemBase {
 
         const material = createRainMaterial();
 
+        /** @type {THREE.LineSegments<THREE.BufferGeometry, THREE.ShaderMaterial>} */
         this.mesh = new THREE.LineSegments(geometry, material);
         this.scene.add(this.mesh);
 
@@ -47,6 +53,10 @@ export class RainSystem extends ParticleSystemBase {
 
     setSplashSystem() {}
 
+    /**
+     * @param {number} i
+     * @param {boolean} [randomY]
+     */
     resetParticle(i, randomY = false) {
         const i3 = i * 3;
         const i6 = i * 6;
@@ -71,6 +81,16 @@ export class RainSystem extends ParticleSystemBase {
         this.states[i] = 0;
     }
 
+    /**
+     * @param {number} delta seconds
+     * @param {number} windSpeed
+     * @param {number} windDir degrees the wind is coming from
+     * @param {number} intensity
+     * @param {THREE.Raycaster|null|undefined} raycaster unused (analytic collision); kept for call-site compatibility
+     * @param {THREE.Object3D|null|undefined} sundialGroup
+     * @param {((pos: THREE.Vector3) => void)|null|undefined} spawnSplashCallback
+     * @param {THREE.Color|null|undefined} [lightColor]
+     */
     update(delta, windSpeed, windDir, intensity, raycaster, sundialGroup, spawnSplashCallback, lightColor) {
         if (lightColor) {
             this.mesh.material.uniforms.uColor.value.copy(lightColor);
@@ -108,7 +128,10 @@ export class RainSystem extends ParticleSystemBase {
         const targetWindX = Math.cos(rad) * windSpeed * speedScale;
         const targetWindZ = -Math.sin(rad) * windSpeed * speedScale;
 
-        this.nativeRuntime.stepParticles(this.nativeBuffers, activeCount, targetWindX, targetWindZ, delta, {
+        // Only null after dispose(); nothing to step then.
+        const buffers = this.nativeBuffers;
+        if (!buffers) return;
+        this.nativeRuntime.stepParticles(buffers, activeCount, targetWindX, targetWindZ, delta, {
             mode: 1,
             minX: this.zone.minX,
             maxX: this.zone.maxX,

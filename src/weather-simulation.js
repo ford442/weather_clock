@@ -134,7 +134,8 @@ export function getWeatherAtTime(time, timeline) {
     if (windDir < 0) windDir += 360;
     if (windDir >= 360) windDir -= 360;
 
-    const lerp = (a, b) => (a || 0) + ((b || 0) - (a || 0)) * factor;
+    const lerp = (/** @type {number|null|undefined} */ a, /** @type {number|null|undefined} */ b) =>
+        (a || 0) + ((b || 0) - (a || 0)) * factor;
 
     return {
         temp: lerp(prevInt.temp, nextInt.temp),

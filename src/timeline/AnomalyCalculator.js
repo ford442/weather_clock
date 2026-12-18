@@ -564,7 +564,7 @@ if (typeof window === 'undefined' && typeof import.meta?.url !== 'undefined') {
     try {
         runTests();
     } catch (error) {
-        console.error('Test error:', error.message);
+        console.error('Test error:', /** @type {Error} */ (error).message);
     }
 }
 

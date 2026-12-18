@@ -3,6 +3,10 @@ import { createFogTexture } from './cloud-resources.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
 
 export class FogEffect {
+    /**
+     * @param {THREE.Object3D} scene
+     * @param {import('../scene-layout.js').SceneZoneBounds} zone
+     */
     constructor(scene, zone) {
         this.scene = scene;
         this.zone = zone;
@@ -15,6 +19,7 @@ export class FogEffect {
         const texture = createFogTexture();
         const zoneWidth = zone.maxX - zone.minX;
 
+        /** @type {{mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>, driftX: number, driftZ: number, baseOpacity: number}[]} */
         this.planes = [];
         for (let i = 0; i < count; i++) {
             const w = 3 + Math.random() * 5;
@@ -47,6 +52,7 @@ export class FogEffect {
         }
     }
 
+    /** @param {number} intensity 0..1 */
     setIntensity(intensity) {
         this.targetOpacity = Math.max(0, Math.min(1, intensity));
     }
@@ -61,6 +67,11 @@ export class FogEffect {
         this.hazeFloor = Math.max(0, Math.min(1, haze01));
     }
 
+    /**
+     * @param {number} delta
+     * @param {number} windSpeed
+     * @param {number} windDir
+     */
     update(delta, windSpeed, windDir) {
         const effectiveTarget = Math.max(this.targetOpacity, this.hazeFloor * 0.3);
         const diff = effectiveTarget - this.currentOpacity;
@@ -90,6 +101,7 @@ export class FogEffect {
         });
     }
 
+    /** @param {boolean} visible */
     setVisible(visible) {
         this.planes.forEach(({ mesh }) => {
             mesh.visible = visible && this.currentOpacity >= 0.005;

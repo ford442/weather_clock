@@ -81,6 +81,10 @@ export function setQualityTier(tier) {
     }
 }
 
+/**
+ * @param {THREE.DirectionalLight|null|undefined} light
+ * @param {number} size
+ */
 function resizeShadowMap(light, size) {
     if (!light?.shadow || light.shadow.mapSize.width === size) return;
 
@@ -90,7 +94,11 @@ function resizeShadowMap(light, size) {
     light.shadow.needsUpdate = true;
 }
 
-/** Apply every runtime-safe part of a quality tier without recreating the app. */
+/**
+ * Apply every runtime-safe part of a quality tier without recreating the app.
+ * @param {QualityTier} tier
+ * @param {Scene3D} scene3d
+ */
 export async function applyQualityTier(tier, scene3d) {
     const config = QUALITY_CONFIG[tier];
     if (!config) {
@@ -235,7 +243,7 @@ export async function setupRendering() {
  * resize calls below then recreate post-processing targets at the active DPR.
  */
 /**
- * @param {Object} scene3d
+ * @param {Pick<Scene3D, 'renderer'|'pipeline'> & {isWebGPU: boolean}} scene3d
  * @param {import('./animation.js').AnimationController} animationController
  * @param {{showToast?: (message: string, type?: 'error'|'info'|'success'|'warning', durationMs?: number) => void}} [options]
  */
@@ -244,11 +252,16 @@ export function setupRendererRecovery(scene3d, animationController, { showToast 
     let disposed = false;
     let contextLost = false;
 
+    /**
+     * @param {string} message
+     * @param {unknown} error
+     */
     const failRecovery = (message, error) => {
         console.error(message, error);
         showToast(t('graphicsRecoveryFailed'), 'error', 8000);
     };
 
+    /** @param {Event} event */
     const handleContextLost = (event) => {
         event.preventDefault();
         contextLost = true;
@@ -259,7 +272,8 @@ export function setupRendererRecovery(scene3d, animationController, { showToast 
     const handleContextRestored = () => {
         if (!contextLost || disposed) return;
         try {
-            renderer.resetState?.();
+            // Only the WebGL renderer has resetState(); the optional call keeps this safe on either backend.
+            /** @type {{resetState?: () => void}} */ (renderer).resetState?.();
             renderer.setSize(window.innerWidth, window.innerHeight);
             pipeline.setSize(window.innerWidth, window.innerHeight);
             contextLost = false;
@@ -274,7 +288,9 @@ export function setupRendererRecovery(scene3d, animationController, { showToast 
         renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
         renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
     } else {
-        const deviceLost = renderer.backend?.device?.lost;
+        // WebGPURenderer keeps its device on the (untyped) backend; WebGL has none.
+        const backend = /** @type {{backend?: {device?: {lost?: Promise<{message?: string}>}}}} */ (renderer).backend;
+        const deviceLost = backend?.device?.lost;
         if (deviceLost?.then) {
             deviceLost
                 .then((info) => {
@@ -288,7 +304,7 @@ export function setupRendererRecovery(scene3d, animationController, { showToast 
                         failRecovery('[Rendering] WebGPU fallback reinitialization failed:', error);
                     }
                 })
-                .catch((error) => {
+                .catch((/** @type {unknown} */ error) => {
                     if (!disposed) failRecovery('[Rendering] WebGPU device-loss handler failed:', error);
                 });
         } else {

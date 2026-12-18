@@ -149,6 +149,16 @@ interface WeatherSnapshotWithIntensities extends WeatherSnapshot {
     fogIntensity: number;
 }
 
+/** The single noon point a normalized daily forecast carries for 2D vignette renderers. */
+interface DailyForecastHourlyPoint {
+    time: string;
+    temp: number | null;
+    weatherCode: number;
+    cloudCover: number;
+    windSpeed: number;
+    precipitation: number;
+}
+
 interface DailyForecastDay {
     date: string;
     weatherCode: number;
@@ -169,7 +179,7 @@ interface DailyForecastDay {
     windDir: number;
     cloudCover: number;
     visibility: number;
-    hourly: WeatherSnapshot[];
+    hourly: DailyForecastHourlyPoint[];
     units: {
         temperature: string;
         speed: string;
@@ -290,6 +300,35 @@ interface Climatology {
     isFallback: boolean;
 }
 
+/** Open-Meteo hourly block as requested by the timeline (parallel arrays indexed by `time`). */
+interface OpenMeteoTimelineHourly {
+    time: string[];
+    temperature_2m?: (number | null)[];
+    temperature_2m_previous_day1?: (number | null)[];
+    weather_code?: (number | null)[];
+    cloud_cover?: (number | null)[];
+    wind_speed_10m?: (number | null)[];
+    precipitation?: (number | null)[];
+    relative_humidity_2m?: (number | null)[];
+    pressure_msl?: (number | null)[];
+}
+
+/** Open-Meteo daily block as requested by the timeline (parallel arrays indexed by `time`). */
+interface OpenMeteoTimelineDaily {
+    time: string[];
+    temperature_2m_max?: (number | null)[];
+    temperature_2m_min?: (number | null)[];
+    temperature_2m_mean?: (number | null)[];
+    weather_code?: (number | null)[];
+    precipitation_sum?: (number | null)[];
+}
+
+/** Raw Open-Meteo archive / forecast / climate / previous-runs response used by TimelineData. */
+interface OpenMeteoTimelineResponse {
+    daily?: OpenMeteoTimelineDaily;
+    hourly?: OpenMeteoTimelineHourly;
+}
+
 /**
  * Timeline accuracy metrics: one-day-ahead model forecast vs. observed
  * temperature for a historical day, scored against a persistence baseline.
@@ -368,6 +407,26 @@ interface AppState {
     reducedMotion: boolean;
     /** A shared moment holds simulationTime still until the user moves time again. */
     isTimeFrozen?: boolean;
+}
+
+/** The bag `app/bootstrap.js#createScene3d` builds; shared by the animation loop, renderer recovery and quality tiers. */
+interface Scene3D {
+    scene: import('three').Scene;
+    camera: import('three').PerspectiveCamera;
+    renderer: import('three').WebGLRenderer | import('three/webgpu').WebGPURenderer;
+    pipeline: import('./webgpu/PostProcessingPipeline.js').PostProcessingPipeline;
+    sky: Awaited<ReturnType<typeof import('./scene-objects.js').setupSky>>;
+    atmosphere: import('./atmosphere.js').AtmosphereController;
+    sundial: ReturnType<typeof import('./sundial.js').createSundial>;
+    moonGroup: import('three').Group;
+    weatherEffects: import('./effects/weather-effects.js').WeatherEffects;
+    ground: ReturnType<typeof import('./ground.js').createGround>;
+    groundEffects: import('./effects/ground-effects.js').GroundEffects;
+    sunLight: import('three').DirectionalLight;
+    moonLight: import('three').DirectionalLight;
+    ambientLight: import('three').AmbientLight;
+    controls: import('three/addons/controls/OrbitControls.js').OrbitControls;
+    gpuTimer: import('./webgpu/GpuFrameTimer.js').GpuFrameTimer;
 }
 
 interface RendererInfo {

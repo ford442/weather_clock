@@ -53,7 +53,8 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
             const { bloom } = await import('three/addons/tsl/display/BloomNode.js');
             const fxaa = useFxaa ? (await import('three/addons/tsl/display/FXAANode.js')).fxaa : null;
 
-            const pp = new PostProcessing(renderer);
+            // isWebGPU guarantees a WebGPURenderer; the public signature accepts either backend.
+            const pp = new PostProcessing(/** @type {import('three/webgpu').WebGPURenderer} */ (renderer));
             const scenePass = pass(scene, camera);
             const scenePassColor = scenePass.getTextureNode('output');
 
@@ -128,7 +129,8 @@ export async function createPostProcessingPipeline(renderer, scene, camera, isWe
     const { ShaderPass } = await import('three/addons/postprocessing/ShaderPass.js');
     const { UnrealBloomPass } = await import('three/addons/postprocessing/UnrealBloomPass.js');
 
-    const composer = new EffectComposer(renderer);
+    // !isWebGPU guarantees a WebGLRenderer; the public signature accepts either backend.
+    const composer = new EffectComposer(/** @type {THREE.WebGLRenderer} */ (renderer));
     composer.addPass(new RenderPass(scene, camera));
 
     const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);

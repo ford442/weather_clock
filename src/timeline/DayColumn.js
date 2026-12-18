@@ -51,9 +51,21 @@ export class DayColumn {
             ...options
         };
 
+        /** @type {THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>|null} */
         this.mesh = null;
+        /** @type {MiniParticleSystem|null} */
         this.particleSystem = null;
+        /** @type {AccuracyRing|null} */
         this.accuracyRing = null;
+        /** @type {THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>|null} */
+        this.auraMesh = null;
+        /** @type {THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>|null} */
+        this.windMesh = null;
+        /** @type {THREE.Sprite|null} */
+        this.labelSprite = null;
+        this.avgWindSpeed = 0;
+        /** @type {ReturnType<typeof getEclipseOnDay>|null} */
+        this.eclipse = null;
         /** @type {PressureRing|null} */
         this.pressureRing = null;
         /** @type {TrendIndicator|null} */
@@ -144,6 +156,7 @@ export class DayColumn {
     }
 
     createWeatherParticles() {
+        if (!this.mesh) return;
         const condition = this.data.condition || getConditionFromCode(this.data.weatherCode);
         this.particleSystem = new MiniParticleSystem(condition, this.mesh, this.options.radius);
     }
@@ -203,7 +216,7 @@ ${LOG_DEPTH_FRAGMENT}
         });
         this.auraMesh = new THREE.Mesh(auraGeo, auraMat);
         this.auraMesh.position.y = 0;
-        this.mesh.add(this.auraMesh);
+        this.mesh?.add(this.auraMesh);
     }
 
     createWindStreaks() {
@@ -251,11 +264,12 @@ ${LOG_DEPTH_FRAGMENT}
         this.windMesh = new THREE.LineSegments(geometry, material);
         this.windMesh.userData.basePhases = phases;
         this.windMesh.userData.windStrength = strength;
-        this.mesh.add(this.windMesh);
+        this.mesh?.add(this.windMesh);
     }
 
     /** Rising/falling chevrons for the day-over-day temperature change. */
     createTrendIndicator() {
+        if (!this.mesh) return;
         this.trendIndicator = new TrendIndicator(
             this.data.trendDelta || 0,
             this.mesh,
@@ -326,17 +340,18 @@ ${LOG_DEPTH_FRAGMENT}
         this.labelSprite = new THREE.Sprite(material);
         this.labelSprite.scale.set(2.2, 1.1, 1);
         this.labelSprite.position.y = this.options.height / 2 + 1.2;
-        this.mesh.add(this.labelSprite);
+        this.mesh?.add(this.labelSprite);
     }
 
     createAccuracyRing() {
-        if (!this.data.accuracy) return;
+        if (!this.data.accuracy || !this.mesh) return;
 
         this.accuracyRing = new AccuracyRing(this.data.accuracy, this.mesh, this.options.radius);
     }
 
     /** Barometric cue crowning the column — every day has one, unlike the accuracy ring. */
     createPressureRing() {
+        if (!this.mesh) return;
         this.pressureRing = new PressureRing(
             this.data.pressureAvg,
             this.mesh,
@@ -365,6 +380,7 @@ ${LOG_DEPTH_FRAGMENT}
         this.lodLevel = newLOD;
 
         // Adjust geometry segments based on LOD
+        if (!this.mesh) return;
         const material = this.mesh.material;
 
         switch (newLOD) {
@@ -442,7 +458,7 @@ ${LOG_DEPTH_FRAGMENT}
 
     /**
      * Get the mesh for adding to scene
-     * @returns {THREE.Mesh}
+     * @returns {THREE.Mesh|null}
      */
     getMesh() {
         return this.mesh;
@@ -528,6 +544,7 @@ ${LOG_DEPTH_FRAGMENT}
             const startTime = performance.now();
             const duration = 600; // ms
 
+            /** @param {number} currentTime */
             const animate = (currentTime) => {
                 const elapsed = currentTime - startTime;
                 const progress = Math.min(elapsed / duration, 1);
@@ -536,7 +553,7 @@ ${LOG_DEPTH_FRAGMENT}
                 const ease = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
                 const scale = ease;
 
-                this.mesh.scale.set(scale, scale, scale);
+                this.mesh?.scale.set(scale, scale, scale);
 
                 if (progress < 1) {
                     requestAnimationFrame(animate);
@@ -557,7 +574,7 @@ ${LOG_DEPTH_FRAGMENT}
 
     /**
      * Check if this column contains a given mesh
-     * @param {THREE.Mesh} mesh - Mesh to check
+     * @param {THREE.Object3D} mesh - Object to check
      * @returns {boolean}
      */
     containsMesh(mesh) {

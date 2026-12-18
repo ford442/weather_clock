@@ -5,6 +5,11 @@ import { ParticleSystemBase } from './particle-base.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
 
 export class WindDustSystem extends ParticleSystemBase {
+    /**
+     * @param {THREE.Scene} scene
+     * @param {import('../scene-layout.js').SceneZoneBounds|null|undefined} [zone]
+     * @param {number} [maxParticles]
+     */
     constructor(scene, zone, maxParticles = 300) {
         super(scene);
         this.currentIntensity = 0;
@@ -33,6 +38,7 @@ export class WindDustSystem extends ParticleSystemBase {
             blending: THREE.AdditiveBlending // Glowy/Airy feel
         });
 
+        /** @type {THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>} */
         this.mesh = new THREE.Points(geometry, material);
         this.scene.add(this.mesh);
 
@@ -47,6 +53,10 @@ export class WindDustSystem extends ParticleSystemBase {
         this.mesh.visible = true;
     }
 
+    /**
+     * @param {number} i
+     * @param {{[index: number]: number}} posAttr
+     */
     resetParticle(i, posAttr) {
         posAttr[i * 3] = this.zone.minX + Math.random() * (this.zone.maxX - this.zone.minX);
         // Aether Architect: Cluster dust near ground to simulate "invisible grass" rustling
@@ -59,6 +69,13 @@ export class WindDustSystem extends ParticleSystemBase {
         this.velocities[i * 3 + 2] = 0;
     }
 
+    /**
+     * @param {number} delta seconds
+     * @param {number} windSpeed
+     * @param {number} windDir degrees the wind is coming from
+     * @param {number} rainIntensity
+     * @param {THREE.Color|null|undefined} [lightColor]
+     */
     update(delta, windSpeed, windDir, rainIntensity, lightColor) {
         if (lightColor) {
             // Tint with light but keep it subtle
@@ -100,7 +117,10 @@ export class WindDustSystem extends ParticleSystemBase {
         const wX = Math.cos(rad) * windSpeed * speedScale;
         const wZ = -Math.sin(rad) * windSpeed * speedScale;
 
-        this.nativeRuntime.stepParticles(this.nativeBuffers, activeCount, wX, wZ, delta, {
+        // Only null after dispose(); nothing to step then.
+        const buffers = this.nativeBuffers;
+        if (!buffers) return;
+        this.nativeRuntime.stepParticles(buffers, activeCount, wX, wZ, delta, {
             mode: 2,
             minX: this.zone.minX,
             maxX: this.zone.maxX,

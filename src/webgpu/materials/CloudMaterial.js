@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { cloudShaderInjection } from '../../shaders.js';
 
+/** @param {THREE.Texture} map */
 export function createCloudMaterial(map) {
     const material = new THREE.MeshBasicMaterial({
         map,
@@ -38,7 +39,7 @@ let cloudNodeUniforms = null;
  * texture and its alpha survive; per-instance puff colors are applied on top of
  * `colorNode` by `NodeMaterial.setupDiffuseColor`.
  */
-export async function createCloudMaterialWebGPU(map) {
+export async function createCloudMaterialWebGPU(/** @type {THREE.Texture} */ map) {
     const { MeshBasicNodeMaterial } = await import('three/webgpu');
     const { cameraPosition, dot, float, materialColor, max, mix, normalize, positionWorld, uniform, vec3, vec4 } =
         await import('three/tsl');

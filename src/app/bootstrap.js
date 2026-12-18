@@ -26,14 +26,9 @@ export async function createScene3d() {
     // Rendering — async because WebGPU path requires async init
     const { scene, camera, renderer, pipeline, clock, controls, isWebGPU } = await setupRendering();
 
-    // JS kernels are the source of truth (#152). The WASM loader is reachable
-    // only from the benchmark (`?nativeBenchmark=1`), never on the boot graph.
-    let nativeRuntime = getNativeRuntime();
-    if (new URLSearchParams(window.location.search).get('nativeBenchmark') === '1') {
-        const { installBenchmarkRuntime, runBrowserNativeBenchmarks } = await import('../native/browser-benchmark.js');
-        nativeRuntime = await installBenchmarkRuntime();
-        window.runNativeBenchmarks = runBrowserNativeBenchmarks;
-    }
+    // JS kernels are the source of truth (#152). The WASM experiment lives under
+    // bench/ and is not importable from the app.
+    const nativeRuntime = getNativeRuntime();
     window.__NATIVE_BACKEND__ = nativeRuntime.backend;
     window.__NATIVE_BACKENDS__ = nativeRuntime.backends;
 
@@ -56,7 +51,14 @@ export async function createScene3d() {
     }
     const sundial = setupSundial();
     const { moonGroup } = setupMoon();
-    const weatherEffects = await setupWeatherEffects(scene, sundial, camera, isWebGPU, renderer);
+    // `isWebGPU` is true only when the renderer is a WebGPURenderer.
+    const weatherEffects = await setupWeatherEffects(
+        scene,
+        sundial,
+        camera,
+        isWebGPU,
+        /** @type {import('three/webgpu').WebGPURenderer} */ (renderer)
+    );
     if (isWebGPU) {
         await initMoonWebGPU(moonGroup);
     }

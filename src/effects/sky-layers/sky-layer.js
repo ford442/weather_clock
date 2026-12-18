@@ -68,14 +68,14 @@ export class SkyLayer {
         /** @type {SkyFrame} */
         this.frame = SKY_FRAME.EQUATORIAL;
         this.visible = true;
-        /** @type {import('../star-field.js').SkyQualityTier|null} */
+        /** @type {import('./sky-quality.js').SkyQualityTier|null} */
         this.tier = null;
     }
 
     /**
      * Apply a quality tier: build what the tier affords, budget what it doesn't.
      * Called once on registration and again whenever the tier changes.
-     * @param {import('../star-field.js').SkyQualityTier} tier
+     * @param {import('./sky-quality.js').SkyQualityTier} tier
      */
     build(tier) {
         this.tier = tier;

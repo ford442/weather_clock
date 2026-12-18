@@ -22,6 +22,7 @@ export function getTimelapseFrameCount() {
 }
 
 /** Export pixel ratio for photo captures, clamped to the configured maximum. */
+/** @param {number} currentRatio */
 export function computeExportPixelRatio(currentRatio) {
     return Math.min(currentRatio * CAPTURE_CONFIG.exportPixelRatioScale, CAPTURE_CONFIG.maxExportPixelRatio);
 }

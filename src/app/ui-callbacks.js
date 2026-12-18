@@ -12,8 +12,13 @@ import { t, formatTemp } from '../i18n/strings.js';
 import { savePreferences } from './prefs.js';
 
 /**
+ * The callbacks object `createUICallbacks()` returns, once capture has added its two handlers.
+ * @typedef {ReturnType<typeof createUICallbacks> & { onCapturePhoto?: () => void, onToggleTimelapse?: () => void }} UICallbacks
+ */
+
+/**
  * The callbacks object the UI event listeners and keyboard shortcuts drive.
- * Capture adds `onCapturePhoto` / `onToggleTimelapse` to it later.
+ * Capture adds `onCapturePhoto` / `onToggleTimelapse` to it later (see {@link UICallbacks}).
  * @param {{
  *   state: AppState,
  *   weatherService: import('../weather.js').WeatherService,
@@ -61,7 +66,8 @@ export function createUICallbacks({ state, weatherService, weatherFlow, skyPrefs
             savePreferences(weatherService);
         },
 
-        onSetQuality: (/** @type {QualityTier} */ tier) => changeQuality(tier),
+        // The tier comes straight from a button's data-quality attribute.
+        onSetQuality: (/** @type {string|undefined} */ tier) => changeQuality(/** @type {QualityTier} */ (tier)),
 
         onCycleNightSky: () => skyPrefs.cycleNightSky(),
         onCycleZodiac: () => skyPrefs.cycleZodiac(),
@@ -95,16 +101,17 @@ export function createUICallbacks({ state, weatherService, weatherFlow, skyPrefs
                 } else {
                     showToast(t('noResultsFor', query), 'error');
                 }
-            } catch (error) {
+            } catch (caught) {
+                const error = /** @type {{code?: string, isOffline?: boolean}|null|undefined} */ (caught);
                 if (error?.code === 'ABORTED') return;
-                console.error('Search failed:', error);
+                console.error('Search failed:', caught);
                 // The header was set to "Updating…" for a fetch that never finished.
                 const locationEl = document.getElementById('location');
                 if (locationEl && locationEl.textContent === 'Updating…') {
                     locationEl.textContent = state.weatherData?.location ?? weatherService.location;
                 }
-                if (isWeatherRateLimited(error)) {
-                    handleRateLimited(error);
+                if (isWeatherRateLimited(caught)) {
+                    handleRateLimited(caught);
                     return;
                 }
                 showToast(

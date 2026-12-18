@@ -9,7 +9,12 @@ import { createSplashMaterial } from '../webgpu/materials/SplashMaterial.js';
  * intentionally has no `initWebGPU()`. See `docs/WEBGPU_ARCHITECTURE.md`.
  */
 export class SplashSystem {
+    /**
+     * @param {THREE.Scene} scene
+     */
     constructor(scene) {
+        /** @type {THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>|null} */
+        this.mesh = null;
         this.scene = scene;
         this.createSplashes();
     }
@@ -34,7 +39,11 @@ export class SplashSystem {
         this.scene.add(this.mesh);
     }
 
+    /**
+     * @param {THREE.Vector3} pos
+     */
     spawnSplash(pos) {
+        if (!this.mesh) return;
         const positions = this.mesh.geometry.attributes.position.array;
         const life = this.mesh.geometry.attributes.life.array;
 
@@ -52,7 +61,11 @@ export class SplashSystem {
         }
     }
 
+    /**
+     * @param {THREE.Color|null|undefined} [lightColor]
+     */
     update(lightColor) {
+        if (!this.mesh) return;
         if (lightColor) {
             this.mesh.material.uniforms.uColor.value.copy(lightColor);
         }
@@ -78,6 +91,9 @@ export class SplashSystem {
         }
     }
 
+    /**
+     * @param {boolean} visible
+     */
     setVisible(visible) {
         if (this.mesh) this.mesh.visible = visible;
     }

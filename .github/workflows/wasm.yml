@@ -3,13 +3,13 @@ name: Rebuild WASM
 on:
     pull_request:
         paths:
-            - 'native/**'
+            - 'bench/native/**'
             - '.emscripten-version'
             - '.github/workflows/wasm.yml'
     push:
         branches: [main]
         paths:
-            - 'native/**'
+            - 'bench/native/**'
             - '.emscripten-version'
             - '.github/workflows/wasm.yml'
 
@@ -31,4 +31,4 @@ jobs:
               run: npm run build:wasm
 
             - name: Verify checked-in artifacts
-              run: git diff --exit-code -- native/dist/weather-native.mjs native/dist/weather-native.wasm
+              run: git diff --exit-code -- bench/native/dist/weather-native.mjs bench/native/dist/weather-native.wasm

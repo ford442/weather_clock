@@ -148,6 +148,8 @@ export class AtmosphereLUT {
         this._viewIlluminance = new THREE.Vector3(-1, -1, -1);
         this._baseDirty = true;
         this._viewDirty = true;
+        /** The sky-view pass's sun-elevation uniform (a plain GLSL uniform, replaced by a TSL uniform node on WebGPU). */
+        this.sunMu = { value: 1 };
         this.stats = { transmittanceRuns: 0, multiScatterRuns: 0, skyViewRuns: 0 };
         /** @type {any} */
         this.material = null;
@@ -340,7 +342,7 @@ export class AtmosphereLUT {
             const dMin = u.uTopRadius.sub(rr);
             const dMax = rho.add(H);
             const uv = clamp(vec2(d.sub(dMin).div(max(1e-4, dMax.sub(dMin))), rho.div(H)), 0.0, 1.0);
-            return texture(transmittanceTex, subUv(uv, cfg.transmittance)).level(0).rgb;
+            return texture(transmittanceTex, subUv(uv, cfg.transmittance)).level(float(0)).rgb;
         };
         const sampleMultiScatter = (/** @type {any} */ r, /** @type {any} */ mu) => {
             const uv = clamp(
@@ -348,7 +350,7 @@ export class AtmosphereLUT {
                 0.0,
                 1.0
             );
-            return texture(multiScatterTex, subUv(uv, cfg.multiScatter)).level(0).rgb;
+            return texture(multiScatterTex, subUv(uv, cfg.multiScatter)).level(float(0)).rgb;
         };
         const hg = (/** @type {any} */ c, /** @type {any} */ g) => {
             const g2 = g.mul(g);
@@ -639,7 +641,7 @@ export class AtmosphereLUT {
 
 /**
  * Same render state as the analytic sky: inside-out, drawn first, no depth, no fog.
- * @param {THREE.Material} material
+ * @param {THREE.Material & {fog?: boolean}} material
  */
 function applyAtmosphereSkyRenderState(material) {
     material.side = THREE.BackSide;

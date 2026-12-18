@@ -5,6 +5,11 @@ import { ParticleSystemBase } from './particle-base.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
 
 export class SnowSystem extends ParticleSystemBase {
+    /**
+     * @param {THREE.Scene} scene
+     * @param {import('../scene-layout.js').SceneZoneBounds|null|undefined} [zone]
+     * @param {number} [maxParticles]
+     */
     constructor(scene, zone, maxParticles = 1000) {
         super(scene);
         this.currentIntensity = 0;
@@ -32,6 +37,7 @@ export class SnowSystem extends ParticleSystemBase {
             depthWrite: false
         });
 
+        /** @type {THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>} */
         this.mesh = new THREE.Points(geometry, material);
         this.scene.add(this.mesh);
 
@@ -54,6 +60,13 @@ export class SnowSystem extends ParticleSystemBase {
         this.mesh.visible = true;
     }
 
+    /**
+     * @param {number} delta seconds
+     * @param {number} windSpeed
+     * @param {number} windDir degrees the wind is coming from
+     * @param {number} intensity
+     * @param {THREE.Color|null|undefined} [lightColor]
+     */
     update(delta, windSpeed, windDir, intensity, lightColor) {
         if (lightColor) {
             this.mesh.material.color.copy(lightColor);
@@ -92,7 +105,10 @@ export class SnowSystem extends ParticleSystemBase {
         const wX = Math.cos(rad) * windSpeed * speedScale;
         const wZ = -Math.sin(rad) * windSpeed * speedScale;
 
-        this.nativeRuntime.stepParticles(this.nativeBuffers, activeCount, wX, wZ, delta, {
+        // Only null after dispose(); nothing to step then.
+        const buffers = this.nativeBuffers;
+        if (!buffers) return;
+        this.nativeRuntime.stepParticles(buffers, activeCount, wX, wZ, delta, {
             mode: 0,
             minX: this.zone.minX,
             maxX: this.zone.maxX,

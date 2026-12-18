@@ -101,6 +101,10 @@ export class AstronomyService {
     /**
      * Return local solar noon for a date/location, falling back to civil noon
      * when SunCalc cannot provide a valid value for extreme locations/seasons.
+     * @param {Date|number|string} date
+     * @param {number} [lat]
+     * @param {number} [lon]
+     * @returns {Date}
      */
     getSolarNoon(date, lat, lon) {
         const latitude = lat || 40.7128;
@@ -118,6 +122,9 @@ export class AstronomyService {
 
     /**
      * Build a Date on the same local day at a decimal hour, e.g. 18.5 = 18:30.
+     * @param {Date|number|string} date
+     * @param {number} [hour]
+     * @returns {Date}
      */
     getDateAtHour(date, hour = 12) {
         const base = date instanceof Date ? new Date(date) : new Date(date);
@@ -128,6 +135,11 @@ export class AstronomyService {
 
     /**
      * Convenience wrapper for future-day forecast scrubbing.
+     * @param {Date|number|string} date
+     * @param {number} hour
+     * @param {number} lat
+     * @param {number} lon
+     * @param {number} [distance]
      */
     getPositionsForDateAtHour(date, hour, lat, lon, distance = 20) {
         return this.getPositionsForDate(this.getDateAtHour(date, hour), lat, lon, distance);
@@ -148,6 +160,10 @@ export class AstronomyService {
      * West (Az=PI/2) -> X-
      * North (Az=PI) -> Z+
      * East (Az=-PI/2) -> X+
+     * @param {number} azimuth
+     * @param {number} altitude
+     * @param {number} radius
+     * @param {THREE.Vector3} targetVector
      */
     sphericalToCartesian(azimuth, altitude, radius, targetVector) {
         // We need to invert the Z axis because Azimuth 0 (South) maps to Z-

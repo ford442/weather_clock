@@ -33,6 +33,12 @@ export const TEMPORAL_BAND_CONFIG = Object.freeze({
     flowTextureSize: 128
 });
 
+/**
+ * @param {number} value
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ */
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 /**
@@ -51,7 +57,7 @@ function zoneRgb(warmth) {
     );
 }
 
-const toCss = (/** @type {[number, number, number]} */ rgb, alpha) =>
+const toCss = (/** @type {[number, number, number]} */ rgb, /** @type {number} */ alpha) =>
     `rgba(${Math.round(rgb[0] * 255)}, ${Math.round(rgb[1] * 255)}, ${Math.round(rgb[2] * 255)}, ${alpha})`;
 
 /**
@@ -66,7 +72,7 @@ const toCss = (/** @type {[number, number, number]} */ rgb, alpha) =>
 function withEdgeFalloff(geometry, width, height) {
     const position = geometry.attributes.position;
     const colors = new Float32Array(position.count * 4);
-    const smooth = (t) => {
+    const smooth = (/** @type {number} */ t) => {
         const x = clamp(t, 0, 1);
         return x * x * (3 - 2 * x);
     };

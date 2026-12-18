@@ -1,11 +1,11 @@
-import { renderDailyPreview, disposeDailyPreview } from '../forecast/DailyPreview.js';
+import { renderDailyPreview, disposeDailyPreview } from '../src/forecast/DailyPreview.js';
 import {
     FORECAST_PRIMITIVE,
     generateCloudNoiseJS,
     generateForecastPrimitivesJS,
     stepParticlesJS
-} from './js-kernels.js';
-import { createJSRuntime, getNativeRuntime } from './native-runtime.js';
+} from '../src/native/js-kernels.js';
+import { createJSRuntime, getNativeRuntime } from '../src/native/native-runtime.js';
 import { initializeNativeRuntime } from './wasm-runtime.js';
 
 /** Load every WASM kernel and make it the active runtime (benchmark only). */

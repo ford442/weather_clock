@@ -25,7 +25,7 @@ export function drawPressureGauge(currentPressure, pastPressure, futurePressure)
     const IDEAL_MAX = 1030;
 
     // Convert pressure to angle (0 = 180deg (left), 180deg = 0deg (right))
-    const pressureToAngle = (p) => {
+    const pressureToAngle = (/** @type {number} */ p) => {
         const clamped = Math.max(MIN_PRESSURE, Math.min(MAX_PRESSURE, p));
         const normalized = (clamped - MIN_PRESSURE) / (MAX_PRESSURE - MIN_PRESSURE);
         return Math.PI + normalized * Math.PI;

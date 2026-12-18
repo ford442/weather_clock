@@ -34,6 +34,7 @@ export class ModeController {
         this.currentMode = 'clock';
         this.isTransitioning = false;
         this.locked = false; // blocks mode switching (e.g. during time-lapse recording)
+        /** @type {number|null} */
         this.animationId = null;
         this.clockCameraState = {
             position: new THREE.Vector3(),
