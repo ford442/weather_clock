@@ -28,6 +28,15 @@ if (webgpuChunkKey && entryImports.has(webgpuChunkKey)) {
     throw new Error('The entry bundle statically imports the optional Three.js WebGPU chunk');
 }
 
+// The ?offscreen=1 render-worker prototype and the precipitation TSL executor
+// are opt-in too: neither may be part of the boot graph.
+for (const name of ['offscreen', 'weather-webgpu']) {
+    const key = Object.entries(manifest).find(([, chunk]) => chunk.name === name)?.[0];
+    if (key && (entryImports.has(key) || (appChunk.imports || []).includes(key))) {
+        throw new Error(`The boot bundle statically imports the optional ${name} chunk`);
+    }
+}
+
 // The satellite layer (SGP4 + TLE snapshot) is opt-in and must never load at
 // boot: neither the entry nor the app chunk may import it statically.
 const satellitesChunkKey = Object.entries(manifest).find(([, chunk]) => chunk.name === 'satellites')?.[0];

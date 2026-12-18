@@ -428,6 +428,37 @@ test.describe('ephemeris worker', () => {
     });
 });
 
+test.describe('offscreen render worker (?offscreen=1)', () => {
+    test.beforeEach(async ({ page }) => {
+        await mockExternalAPIs(page);
+    });
+
+    test('renders the clock scene in a worker and proxies aetherDebug', async ({ page }) => {
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        await launchApp(page, { query: 'offscreen=1&forceWebGL=1' });
+
+        const offscreen = await page.evaluate(() => window.aetherDebug.offscreen);
+        expect(offscreen).toMatchObject({ mode: 'worker', backend: 'webgl' });
+        await page.evaluate(() => {
+            window.setDebugTime(14);
+            window.setDebugWeather(65);
+        });
+        // Renderer state lives in the worker: these are async round trips.
+        await expect
+            .poll(() => page.evaluate(async () => (await window.aetherDebug.getRendererInfo()).particles.rain), {
+                timeout: 15_000
+            })
+            .toBeGreaterThan(0);
+        await expect
+            .poll(() => page.evaluate(async () => (await window.aetherDebug.getFrameTiming()).frames), {
+                timeout: 15_000
+            })
+            .toBeGreaterThan(10);
+        expect(errors).toEqual([]);
+    });
+});
+
 test.describe('shared moment', () => {
     test.beforeEach(async ({ page }) => {
         await mockExternalAPIs(page);
@@ -450,7 +481,8 @@ test.describe('shared moment', () => {
             ctx.drawImage(bitmap, 0, 0, 16, 16);
             const { data } = ctx.getImageData(0, 0, 16, 16);
             const grey = [];
-            for (let i = 0; i < data.length; i += 4) grey.push(data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+            for (let i = 0; i < data.length; i += 4)
+                grey.push(data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
             return grey.map(Math.round);
         });
     const distance = (a, b) => a.reduce((sum, g, i) => sum + Math.abs(g - b[i]), 0) / a.length;
