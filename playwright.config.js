@@ -1,6 +1,13 @@
 import { defineConfig } from '@playwright/test';
 
 /**
+ * Optional: a Chromium binary for when the installed browsers do not match the
+ * pinned @playwright/test (e.g. a container with a preinstalled build). Leave
+ * unset on CI, where `npx playwright install chromium` provides the match.
+ */
+const chromiumPath = process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined;
+
+/**
  * Playwright Test configuration for visual regression + functional e2e.
  *
  * Specs use the `.e2e.js` suffix (see testMatch) so Vitest never picks them up.
@@ -25,6 +32,7 @@ export default defineConfig({
         // screenshot New York at a different solar hour.
         timezoneId: 'UTC',
         launchOptions: {
+            executablePath: chromiumPath,
             args: [
                 '--no-sandbox',
                 '--disable-setuid-sandbox',
@@ -37,7 +45,35 @@ export default defineConfig({
         trace: 'retain-on-failure'
     },
 
-    projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
+    projects: [
+        // WebGL baselines (headless shell + SwiftShader GL). Unchanged since the Python suite.
+        { name: 'chromium', testIgnore: /parity\.e2e\.js/, use: { browserName: 'chromium' } },
+        // WebGPU: full Chromium (the headless shell cannot back a WebGPU canvas)
+        // on SwiftShader's Vulkan ICD, which exposes a WebGPU adapter. Runs the
+        // backend-parity specs only.
+        {
+            name: 'webgpu',
+            testMatch: /parity\.e2e\.js/,
+            use: {
+                browserName: 'chromium',
+                channel: 'chromium',
+                launchOptions: {
+                    executablePath: chromiumPath,
+                    args: [
+                        '--no-sandbox',
+                        '--disable-setuid-sandbox',
+                        '--disable-dev-shm-usage',
+                        '--enable-unsafe-webgpu',
+                        '--enable-features=Vulkan',
+                        '--use-vulkan=swiftshader',
+                        '--use-angle=vulkan',
+                        '--use-webgpu-adapter=swiftshader',
+                        '--enable-unsafe-swiftshader'
+                    ]
+                }
+            }
+        }
+    ],
 
     webServer: {
         command: 'npm run dev',

@@ -40,6 +40,7 @@ import { createUICallbacks } from './app/ui-callbacks.js';
 import { setupKiosk } from './app/kiosk.js';
 import { wireDebugAPI } from './app/debug-wiring.js';
 import { buildShareUrl, decodeSkyState, sharedPlaceName } from './app/share-state.js';
+import { wantsOffscreenRenderer } from './offscreen/detect.js';
 
 /** @type {AppState} */
 const state = {
@@ -183,7 +184,11 @@ async function bootstrap() {
     weatherFlow.startRefreshTimer();
 }
 
-bootstrap().catch((error) => {
+// `?offscreen=1`: the render-worker prototype (#193) replaces the whole boot.
+const boot = wantsOffscreenRenderer()
+    ? import('./offscreen/offscreen-app.js').then(({ bootstrapOffscreen }) => bootstrapOffscreen(state))
+    : bootstrap();
+boot.catch((error) => {
     console.error('Application initialization failed:', error);
     showToast(t('graphicsInitFailed'), 'error', 8000);
 });

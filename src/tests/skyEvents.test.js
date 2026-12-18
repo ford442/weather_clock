@@ -15,6 +15,11 @@ import { getSunEclipticLongitudeDeg } from '../sky/zodiac.js';
 import { getLunarEclipseLightFactor, getMoonlightModel, getSunlightModel } from '../celestialLighting.js';
 import { MeteorSystem } from '../effects/meteor-system.js';
 import { alignMoonForSolarEclipse } from '../effects/eclipse-visuals.js';
+import { createMoon, updateMoonVisuals } from '../moonPhase.js';
+import { buildMoonMaterialWebGPU, createMoonMaterial, getMoonUniforms } from '../webgpu/materials/MoonMaterial.js';
+import { MOON_SHADING, shadeMoonReference } from '../webgpu/materials/moon-kernel.js';
+import * as webgpuModule from 'three/webgpu';
+import * as tslModule from 'three/tsl';
 
 const MINUTE = 60000;
 /** @param {number} jde */
@@ -84,6 +89,71 @@ describe('eclipse search (Meeus ch. 54)', () => {
         expect(diskOverlapFraction(1, 1, 2)).toBe(0);
         expect(diskOverlapFraction(1, 0.5, 0)).toBeCloseTo(0.25, 6);
         expect(diskOverlapFraction(1, 1, 1)).toBeCloseTo(0.391, 3);
+    });
+});
+
+describe('lunar eclipse on the moon disk (both backends)', () => {
+    // 2025-03-14 totality, seen from New York. The shadow state feeds the same
+    // uniforms on the WebGL ShaderMaterial and the WebGPU node material, and the
+    // kernel both are generated from paints the disk centre copper.
+    const date = new Date('2025-03-14T06:58:00Z');
+    const lunar = getLunarShadow(date);
+    const danjonL = estimateDanjonL(0.12);
+    const sun = new THREE.Vector3(-30, -80, 40);
+    const moonPosition = sun
+        .clone()
+        .negate()
+        .normalize()
+        .multiplyScalar(30)
+        .add(new THREE.Vector3(0.4, 0.2, 0));
+
+    /** @param {THREE.Material} material */
+    function drive(material) {
+        const group = createMoon();
+        const mesh = /** @type {THREE.Mesh} */ (group.getObjectByName('MoonMesh'));
+        mesh.material = material;
+        group.position.copy(moonPosition);
+        updateMoonVisuals(group, sun, null, { lunar, danjonL });
+        return /** @type {Record<string, {value: any}>} */ (getMoonUniforms(mesh.material));
+    }
+
+    it('feeds identical shadow uniforms to WebGL and WebGPU', () => {
+        const gl = drive(createMoonMaterial());
+        const gpu = drive(buildMoonMaterialWebGPU({ webgpu: webgpuModule, tsl: tslModule }));
+        for (const name of ['uShadowOffset', 'uUmbraRadius', 'uPenumbraRadius', 'uDanjon']) {
+            expect(gpu[name].value).toBe(gl[name].value);
+        }
+        expect(gpu.uShadowDir.value.toArray()).toEqual(gl.uShadowDir.value.toArray());
+        expect(gl.uShadowOffset.value).toBeLessThan(gl.uUmbraRadius.value);
+    });
+
+    it('paints the disk centre copper during totality, and not a month later', () => {
+        const u = drive(createMoonMaterial());
+        const viewDir = sun.clone().negate().normalize().negate(); // camera on the Earth side, facing the moon
+        const centre = viewDir.toArray();
+        /** @param {Record<string, {value: any}>} uniforms */
+        const toPlain = (uniforms) =>
+            Object.fromEntries(
+                Object.entries(uniforms).map(([name, { value }]) => [name, value?.isVector3 ? value.toArray() : value])
+            );
+        const shading = { ...MOON_SHADING, craterNoise: 0 };
+        const total = shadeMoonReference({
+            normal: centre,
+            worldPosition: centre,
+            cameraPosition: viewDir.clone().multiplyScalar(10).toArray(),
+            uniforms: toPlain(u),
+            shading
+        });
+        expect(total.umbra).toBeGreaterThan(0.99);
+        expect(total.color[0]).toBeGreaterThan(total.color[1]);
+        expect(total.color[1]).toBeGreaterThan(total.color[2]);
+
+        const later = getLunarShadow(new Date('2025-04-13T06:58:00Z'));
+        const group = createMoon();
+        group.position.copy(moonPosition);
+        updateMoonVisuals(group, sun, null, { lunar: later, danjonL });
+        const after = getMoonUniforms(/** @type {THREE.Mesh} */ (group.getObjectByName('MoonMesh')).material);
+        expect(/** @type {any} */ (after).uShadowOffset.value).toBe(1e3);
     });
 });
 

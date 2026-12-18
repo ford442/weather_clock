@@ -106,4 +106,23 @@ describe('resolveContextPolicy', () => {
         expect(resolveContextPolicy({ devicePixelRatio: 1 })).toMatchObject({ antialias: true, postAA: false });
         expect(resolveContextPolicy({ devicePixelRatio: 3 })).toMatchObject({ antialias: false, postAA: true });
     });
+
+    it('keys on the pixel ratio the tier actually draws at', () => {
+        // A DPR-3 phone on the low tier (capped at 1×) keeps MSAA.
+        expect(resolveContextPolicy({ devicePixelRatio: 3, pixelRatioCap: 1 })).toMatchObject({ antialias: true });
+        expect(resolveContextPolicy({ devicePixelRatio: 3, pixelRatioCap: 1.5 })).toMatchObject({ antialias: true });
+        expect(resolveContextPolicy({ devicePixelRatio: 3, pixelRatioCap: 2 })).toMatchObject({ postAA: true });
+    });
+
+    it('lets ?aa= pin MSAA or FXAA at any DPR (for measurement)', () => {
+        expect(resolveContextPolicy({ devicePixelRatio: 3, aa: 'msaa' })).toMatchObject({
+            antialias: true,
+            postAA: false,
+            aaOverride: 'msaa'
+        });
+        expect(resolveContextPolicy({ devicePixelRatio: 1, aa: 'fxaa' })).toMatchObject({
+            antialias: false,
+            postAA: true
+        });
+    });
 });

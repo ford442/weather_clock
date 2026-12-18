@@ -10,6 +10,7 @@ import {
 } from '../../shaders.js';
 import { HILLAIRE_EARTH, OBSERVER_ALTITUDE_KM, getAtmosphereParamsKey } from '../../sky/atmosphere-params.js';
 import { SKY_MATERIAL_CONFIG } from './SkyMaterial.js';
+import { ATMOSPHERE_MARCH } from './atmosphere-march.js';
 
 /**
  * Hillaire 2020 look-up tables on the GPU, and the sky material that reads
@@ -31,10 +32,8 @@ export const ATMOSPHERE_LUT_CONFIG = Object.freeze({
     transmittance: { width: 256, height: 64 },
     multiScatter: { width: 32, height: 32 },
     skyView: { width: 192, height: 108 },
-    transmittanceSteps: 40,
-    multiScatterDirections: 64,
-    multiScatterSteps: 20,
-    skyViewSteps: 30,
+    // Shared with the GLSL passes in shaders.js; see atmosphere-march.js.
+    ...ATMOSPHERE_MARCH,
     /** Recompute the sky view once the source has moved this far. */
     sunMoveThresholdDeg: 0.5,
     /** Relative illuminance change that triggers a sky-view recompute. */

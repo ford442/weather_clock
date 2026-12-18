@@ -103,34 +103,9 @@ export function getPrecipitationParticleBudget(quality, isWebGPU = false, diviso
  * @property {() => (Promise<void>|void)} [initWebGPU]
  */
 
-/**
- * Splash pool: the WebGL `SplashSystem` or the WebGPU `GPUSplashSystem`.
- * @typedef {EffectSystemLike & {
- *   maxParticles?: number,
- *   mesh?: {geometry?: {attributes?: {life?: {count?: number}}}}|null,
- *   spawnSplash(pos: THREE.Vector3): void,
- *   update(lightColor?: THREE.Color|null, delta?: number): void
- * }} SplashLike
- */
-
-/**
- * Rain: the WebGL `RainSystem` or the WebGPU `GPURainSystem`.
- * @typedef {EffectSystemLike & {
- *   maxParticles?: number,
- *   activeCount?: number,
- *   setSplashSystem?(system: SplashLike): void,
- *   update(delta: number, windSpeed: number, windDir: number, intensity: number, raycaster: THREE.Raycaster|null, sundialGroup: THREE.Object3D|null, spawnSplash: ((pos: THREE.Vector3) => void)|null, lightColor?: THREE.Color|null): void
- * }} RainLike
- */
-
-/**
- * Snow: the WebGL `SnowSystem` or the WebGPU `GPUSnowSystem`.
- * @typedef {EffectSystemLike & {
- *   maxParticles?: number,
- *   activeCount?: number,
- *   update(delta: number, windSpeed: number, windDir: number, intensity: number, lightColor?: THREE.Color|null): void
- * }} SnowLike
- */
+/** @typedef {SplashSystem} SplashLike */
+/** @typedef {RainSystem} RainLike */
+/** @typedef {SnowSystem} SnowLike */
 
 /**
  * The optional light/sun/moon colour+position tail every `CloudSystem.update()` takes.
@@ -156,15 +131,10 @@ export class WeatherEffects {
      * @param {THREE.Group} sundialGroup
      * @param {THREE.Camera} camera
      * @param {EffectQuality} [quality]
-     * @param {{isWebGPU?: boolean, renderer?: import('three/webgpu').WebGPURenderer|null, gpuClasses?: {SplashSystem: new (...args: any[]) => SplashLike, RainSystem: new (...args: any[]) => RainLike, SnowSystem: new (...args: any[]) => SnowLike}|null}} [options]
+     * @param {{isWebGPU?: boolean, renderer?: import('three/webgpu').WebGPURenderer|null}} [options]
+     *     With `isWebGPU`, `renderer` is the `WebGPURenderer` the precipitation compute runs on.
      */
-    constructor(
-        scene,
-        sundialGroup,
-        camera,
-        quality = 'high',
-        { isWebGPU = false, renderer = null, gpuClasses = null } = {}
-    ) {
+    constructor(scene, sundialGroup, camera, quality = 'high', { isWebGPU = false, renderer = null } = {}) {
         this.scene = scene;
         this.sundialGroup = sundialGroup;
         this.starField = new StarField(scene, { quality });
@@ -172,7 +142,6 @@ export class WeatherEffects {
         this._webgpuInitialized = false;
         this.isWebGPU = isWebGPU;
         this.renderer = renderer;
-        this.gpuClasses = gpuClasses;
         this.quality = quality;
         this._zones = SCENE_LAYOUT.zones;
 
@@ -195,11 +164,10 @@ export class WeatherEffects {
         /** @type {import('../temporal-narrative.js').TemporalNarrative|null} */
         this.narrative = null;
 
-        // isWebGPU true implies gpuClasses was supplied by the caller.
-        /** @type {SplashLike} */
-        this.splashSystem = isWebGPU
-            ? new /** @type {NonNullable<typeof gpuClasses>} */ (gpuClasses).SplashSystem(scene, renderer)
-            : new SplashSystem(scene);
+        // One class per precipitation feature; a WebGPU renderer selects its TSL executor.
+        /** @type {import('three/webgpu').WebGPURenderer|null} */
+        this._precipRenderer = isWebGPU ? renderer : null;
+        this.splashSystem = new SplashSystem(scene, this._precipRenderer, isWebGPU ? 5000 : 1000);
         this._createQualitySystems(this._particleDivisorFor(quality));
     }
 
@@ -228,16 +196,11 @@ export class WeatherEffects {
         const pollenCount = this.quality === 'low' || this.quality === 'thumbnail' ? 0 : Math.floor(60 / divisor);
         const { past: pastZone, current: currZone, future: futureZone } = this._zones;
 
-        // this.isWebGPU true implies this.gpuClasses was supplied by the caller (see constructor).
-        const gpuClasses = /** @type {NonNullable<typeof this.gpuClasses>} */ (this.gpuClasses);
-        /** @type {new (...args: any[]) => RainLike} */
-        const RainClass = this.isWebGPU ? gpuClasses.RainSystem : RainSystem;
-        /** @type {new (...args: any[]) => SnowLike} */
-        const SnowClass = this.isWebGPU ? gpuClasses.SnowSystem : SnowSystem;
-        /** @type {RainLike} */
-        this.pastRain = new RainClass(this.scene, pastZone, rainCount, this.renderer);
-        /** @type {SnowLike} */
-        this.pastSnow = new SnowClass(this.scene, pastZone, snowCount, this.renderer);
+        const r = this._precipRenderer;
+        /** @type {RainSystem} */
+        this.pastRain = new RainSystem(this.scene, pastZone, rainCount, r);
+        /** @type {SnowSystem} */
+        this.pastSnow = new SnowSystem(this.scene, pastZone, snowCount, r);
         /** @type {CloudSystem} */
         this.pastCumulus = new CloudSystem(this.scene, this.camera, pastZone, cumulusCount, 'cumulus');
         /** @type {CloudSystem} */
@@ -249,11 +212,11 @@ export class WeatherEffects {
         /** @type {FogEffect} */
         this.pastFog = new FogEffect(this.scene, pastZone);
 
-        /** @type {RainLike} */
-        this.currRain = new RainClass(this.scene, currZone, rainCount, this.renderer);
-        /** @type {SnowLike} */
-        this.currSnow = new SnowClass(this.scene, currZone, snowCount, this.renderer);
-        this.currRain.setSplashSystem?.(this.splashSystem);
+        /** @type {RainSystem} */
+        this.currRain = new RainSystem(this.scene, currZone, rainCount, r);
+        /** @type {SnowSystem} */
+        this.currSnow = new SnowSystem(this.scene, currZone, snowCount, r);
+        this.currRain.setSplashSystem(this.splashSystem);
         /** @type {CloudSystem} */
         this.currCumulus = new CloudSystem(this.scene, this.camera, currZone, cumulusCount, 'cumulus');
         /** @type {CloudSystem} */
@@ -267,10 +230,10 @@ export class WeatherEffects {
         /** @type {PollenSystem|null} */
         this.currPollen = pollenCount > 0 ? new PollenSystem(this.scene, currZone, pollenCount) : null;
 
-        /** @type {RainLike} */
-        this.futureRain = new RainClass(this.scene, futureZone, rainCount, this.renderer);
-        /** @type {SnowLike} */
-        this.futureSnow = new SnowClass(this.scene, futureZone, snowCount, this.renderer);
+        /** @type {RainSystem} */
+        this.futureRain = new RainSystem(this.scene, futureZone, rainCount, r);
+        /** @type {SnowSystem} */
+        this.futureSnow = new SnowSystem(this.scene, futureZone, snowCount, r);
         /** @type {CloudSystem} */
         this.futureCumulus = new CloudSystem(this.scene, this.camera, futureZone, cumulusCount, 'cumulus');
         /** @type {CloudSystem} */
@@ -798,11 +761,8 @@ export class WeatherEffects {
             this.splashSystem?.maxParticles || this.splashSystem?.mesh?.geometry?.attributes?.life?.count || 0;
         return {
             backend: this.isWebGPU ? 'gpu-compute' : 'cpu',
-            simulation: this.isWebGPU
-                ? 'gpu-compute'
-                : typeof window !== 'undefined'
-                  ? window.__NATIVE_BACKENDS__?.particles || 'js'
-                  : 'js',
+            // Same kernels either way (effects/precipitation/kernels.js); only the executor differs.
+            simulation: this.isWebGPU ? 'gpu-compute' : 'js',
             configured: {
                 rain: configuredRain,
                 snow: configuredSnow,

@@ -1,6 +1,22 @@
 import * as THREE from 'three';
 import { getNativeRuntime } from '../native/native-runtime.js';
 
+/**
+ * A square 2D canvas: a DOM canvas on the page, an `OffscreenCanvas` in a
+ * worker (the `?offscreen=1` render worker has no `document`).
+ * @param {number} size
+ * @returns {HTMLCanvasElement|OffscreenCanvas}
+ */
+function createTextureCanvas(size) {
+    if (typeof document !== 'undefined') {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        return canvas;
+    }
+    return new OffscreenCanvas(size, size);
+}
+
 // --- Shared Resources Manager ---
 const ResourceManager = {
     /** @type {Record<string, THREE.Texture>} */
@@ -24,9 +40,8 @@ export { ResourceManager };
 // Fluffy cumulus puff texture: bright top, soft shadow at base
 export function createCumulusTexture() {
     const size = 512;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
+    const canvas = createTextureCanvas(size);
+    // Same drawing API on both canvas kinds; the 2D context typings differ only in DOM-only members.
     const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
     ctx.clearRect(0, 0, size, size);
 
@@ -111,9 +126,8 @@ export function createCumulusTexture() {
 // Flat stratus/nimbostratus texture: wide, grey, layered sheets
 export function createStratusTexture() {
     const size = 512;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
+    const canvas = createTextureCanvas(size);
+    // Same drawing API on both canvas kinds; the 2D context typings differ only in DOM-only members.
     const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
     ctx.clearRect(0, 0, size, size);
 
@@ -174,9 +188,8 @@ export function createStratusTexture() {
 // Thin cirrus texture: wispy elongated ice-crystal streaks
 export function createCirrusTexture() {
     const size = 512;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
+    const canvas = createTextureCanvas(size);
+    // Same drawing API on both canvas kinds; the 2D context typings differ only in DOM-only members.
     const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
     ctx.clearRect(0, 0, size, size);
 
@@ -241,9 +254,8 @@ export function createCirrusTexture() {
 
 export function createFogTexture() {
     const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
+    const canvas = createTextureCanvas(size);
+    // Same drawing API on both canvas kinds; the 2D context typings differ only in DOM-only members.
     const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
     ctx.clearRect(0, 0, size, size);
     const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);

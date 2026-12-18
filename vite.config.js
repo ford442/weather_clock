@@ -45,8 +45,14 @@ function manualChunks(id) {
         return 'three-core';
     }
 
-    if (normalizedId.includes('/src/effects/gpu-')) {
+    // The precipitation kernels as TSL compute: only the WebGPU path loads it.
+    if (normalizedId.endsWith('/src/effects/precipitation/gpu-executor.js')) {
         return 'weather-webgpu';
+    }
+
+    // The ?offscreen=1 render-worker prototype (page half); detect.js stays in app.
+    if (normalizedId.includes('/src/offscreen/') && !normalizedId.endsWith('/src/offscreen/detect.js')) {
+        return 'offscreen';
     }
 
     if (normalizedId.includes('/src/timeline/')) {

@@ -177,6 +177,8 @@ export async function setupRendering() {
     // Renderer setup — dual-path (WebGPU preferred, WebGL fallback)
     const canvasContainer = document.getElementById('canvas-container');
     const { renderer, isWebGPU, softwareRenderer } = await createRenderer(canvasContainer, {
+        // The AA policy keys on the ratio the canvas is drawn at, not the device's.
+        pixelRatioCap: QUALITY_CONFIG[getQualityTier()].pixelRatioCap,
         clearColor: RENDERING_CONFIG.clearColor,
         toneMappingExposure: RENDERING_CONFIG.toneMappingExposure,
         shadowMapType: THREE.PCFSoftShadowMap
