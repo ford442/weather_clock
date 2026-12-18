@@ -77,6 +77,8 @@ export const DEFAULT_OPTIONS = Object.freeze(
 /**
  * @typedef {Object} RendererInfo
  * @property {'webgpu'|'webgl'} backend
+ * @property {'webgpu'|'webgl2'|null} [nodeBackend] Which backend the node renderer runs on: `'webgl2'` only under
+ *     `?backend=webgl2-nodes` (WebGPURenderer with `forceWebGL`), `null` for the native WebGLRenderer.
  * @property {boolean} softwareRenderer
  * @property {boolean} logarithmicDepthBuffer
  * @property {boolean} reversedDepthBuffer
@@ -329,6 +331,11 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
     const forceWebGL = hasForceWebGLParam() || consumeWebGLFallbackRequest();
     const testMode = isTestMode();
 
+    if (!forceWebGL && hasNodeWebGL2Param()) {
+        const nodeRenderer = await createNodeWebGL2Renderer(canvasContainer, options);
+        if (nodeRenderer) return nodeRenderer;
+    }
+
     /** @type {import('./WebGPUCapabilities.js').WebGPUAdapterInspection|null} */
     let inspection = null;
     if (!forceWebGL) {
@@ -382,6 +389,7 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
             lastRendererInfo = {
                 contextPolicy: lastContextPolicy,
                 backend: 'webgpu',
+                nodeBackend: 'webgpu',
                 softwareRenderer: false,
                 logarithmicDepthBuffer: !!(renderer.logarithmicDepthBuffer ?? options.logarithmicDepthBuffer),
                 reversedDepthBuffer: false,
@@ -462,6 +470,7 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
     const webglInfo = {
         contextPolicy: lastContextPolicy,
         backend: 'webgl',
+        nodeBackend: null,
         softwareRenderer,
         logarithmicDepthBuffer: !!(renderer.capabilities?.logarithmicDepthBuffer ?? options.logarithmicDepthBuffer),
         reversedDepthBuffer: !!renderer.capabilities?.reversedDepthBuffer,
@@ -493,6 +502,69 @@ export async function createRenderer(canvasContainer, userOptions = {}) {
 
     console.log('[RendererFactory] Using WebGL renderer', softwareRenderer ? '(software)' : '');
     return { renderer, isWebGPU: false, softwareRenderer, info: webglInfo };
+}
+
+/**
+ * `?backend=webgl2-nodes`: run the node-material (TSL) path on
+ * `WebGPURenderer`'s WebGL 2 backend (`forceWebGL: true`) instead of the native
+ * `WebGLRenderer`. This is the "one renderer, TSL everywhere" candidate from
+ * #193. It is opt-in only: the measurements in docs/WEBGPU_ARCHITECTURE.md
+ * ("Single source of truth") are why it is not the default. Returns null on
+ * failure so the caller falls through to the normal selection.
+ *
+ * @param {HTMLElement|null} canvasContainer
+ * @param {RendererFactoryOptions} options
+ * @returns {Promise<{renderer: import('three/webgpu').WebGPURenderer, isWebGPU: boolean, softwareRenderer: boolean, info: RendererInfo}|null>}
+ */
+async function createNodeWebGL2Renderer(canvasContainer, options) {
+    try {
+        const { WebGPURenderer } = await import('three/webgpu');
+        const renderer = new WebGPURenderer({
+            antialias: options.antialias,
+            alpha: options.alpha,
+            depth: options.depth,
+            stencil: options.stencil,
+            logarithmicDepthBuffer: options.logarithmicDepthBuffer,
+            forceWebGL: true,
+            trackTimestamp: true
+        });
+        await renderer.init();
+        applySharedRendererState(renderer, options);
+        if (canvasContainer) canvasContainer.appendChild(renderer.domElement);
+        lastRendererInfo = {
+            contextPolicy: lastContextPolicy,
+            backend: 'webgpu',
+            nodeBackend: 'webgl2',
+            softwareRenderer: false,
+            logarithmicDepthBuffer: !!options.logarithmicDepthBuffer,
+            reversedDepthBuffer: false,
+            depthMode: SCENE_LAYOUT.depth.mode,
+            preserveDrawingBuffer: false,
+            failIfMajorPerformanceCaveat: false,
+            premultipliedAlpha: !!options.premultipliedAlpha,
+            depth: !!options.depth,
+            stencil: !!options.stencil,
+            alpha: !!options.alpha,
+            adapterName: null,
+            features: null,
+            limits: null,
+            contextAttributes: { antialias: !!options.antialias, forceWebGL: true }
+        };
+        console.log('[RendererFactory] Using WebGPURenderer on its WebGL 2 backend (?backend=webgl2-nodes)');
+        return { renderer, isWebGPU: true, softwareRenderer: false, info: lastRendererInfo };
+    } catch (err) {
+        console.warn('[RendererFactory] WebGL 2 node backend failed; using the normal selection:', err);
+        return null;
+    }
+}
+
+function hasNodeWebGL2Param() {
+    if (typeof window === 'undefined' || !window.location) return false;
+    try {
+        return new URLSearchParams(window.location.search).get('backend') === 'webgl2-nodes';
+    } catch {
+        return false;
+    }
 }
 
 const FORCE_WEBGL_ONCE_KEY = 'weatherclock_force_webgl_once';

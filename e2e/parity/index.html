@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Weather Clock — backend parity harness</title>
+        <style>
+            body {
+                margin: 0;
+                background: #000;
+                color: #ccc;
+                font:
+                    12px system-ui,
+                    sans-serif;
+            }
+            canvas {
+                display: block;
+                margin: 4px;
+            }
+        </style>
+    </head>
+    <body>
+        <!-- Served by `npm run dev` only (never built). Driven by e2e/parity.e2e.js. -->
+        <div id="webgl"></div>
+        <div id="webgpu"></div>
+        <script type="module" src="./harness.js"></script>
+    </body>
+</html>
