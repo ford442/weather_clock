@@ -39,9 +39,9 @@ skips the caveat so SwiftShader visual baselines keep their captured quality.
 
 ---
 
-## Two shapes of backend support
+## One class per feature
 
-### 1. One class, two materials (the common case)
+### Materials: one class, two materials
 
 Clouds, stars, ground, sundial base/face and the moon are a single class that
 builds a WebGL material in its constructor and swaps in a TSL node material from
@@ -52,11 +52,11 @@ an `async initWebGPU()` when the WebGPU backend is active.
 | ------------------ | ----------------------------------------- | --------------------------------------------------- | ------------------------------------------ |
 | Clouds             | `effects/cloud-system.js`                 | `createCloudMaterial` (`onBeforeCompile` injection) | `createCloudMaterialWebGPU` (TSL)          |
 | Stars              | `effects/star-field.js`                   | `createStarFieldMaterial`                           | `createStarFieldMaterialWebGPU` (TSL)      |
-| Milky Way          | `effects/milky-way.js`                    | `createMilkyWayMaterial`                            | `buildMilkyWayMaterialWebGPU` (TSL)        |
-| Aurora             | `effects/aurora.js`                       | `createAuroraMaterial`                              | `buildAuroraMaterialWebGPU` (TSL)          |
+| Milky Way          | `effects/milky-way.js`                    | `createMilkyWayMaterial` (generated GLSL)           | `buildMilkyWayMaterialWebGPU` (TSL)        |
+| Aurora             | `effects/aurora.js`                       | `createAuroraMaterial` (generated GLSL)             | `buildAuroraMaterialWebGPU` (TSL)          |
 | Ground             | `ground.js` / `effects/ground-effects.js` | `MeshStandardMaterial` + patches                    | `createGroundMaterialWebGPU` (TSL)         |
 | Sundial snow/frost | `effects/material-patches.js`             | `onBeforeCompile` patches                           | `webgpu/materials/weather-node-patches.js` |
-| Moon               | `moonPhase.js`                            | `createMoonMaterial`                                | `createMoonMaterialWebGPU`                 |
+| Moon               | `moonPhase.js`                            | `createMoonMaterial` (generated GLSL)               | `createMoonMaterialWebGPU` (TSL)           |
 
 Materials in this group live in `src/webgpu/materials/`, one file per feature,
 exporting both factories side by side.
@@ -73,27 +73,125 @@ need no backend branch. `loadStarFieldNodeModules()` resolves `three/webgpu` +
 planet-set rebuild goes straight to sprites and a WebGL material never reaches the
 WebGPU renderer. The filler field keeps its `Points` and quality-tier draw range.
 
-### 2. Two classes, one per backend (particles)
+### Particles: one class, two executors
 
-**Rain, snow and splashes are the exception.** Their simulation, not just their
-shading, differs by backend, so they are separate classes chosen by the factory
-in `src/scene-objects.js` and injected into `WeatherEffects` as `gpuClasses`:
+Rain, snow and splashes are one class each (`effects/rain-system.js`,
+`snow-system.js`, `splash-system.js`). Their physics is written once, in
+`effects/precipitation/kernels.js`, and runs on one of two executors chosen
+from the renderer passed to the constructor:
 
-| Feature  | WebGL class (CPU simulation) | WebGPU class (TSL compute)     |
-| -------- | ---------------------------- | ------------------------------ |
-| Rain     | `effects/rain-system.js`     | `effects/gpu-rain-system.js`   |
-| Snow     | `effects/snow-system.js`     | `effects/gpu-snow-system.js`   |
-| Splashes | `effects/splash-system.js`   | `effects/gpu-splash-system.js` |
+| Backend | Executor                                                                 | Draws                                                                 |
+| ------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| WebGL   | `precipitation/cpu-executor.js`: JS ops over `Float32Array`s             | `LineSegments` streaks (`RainMaterial.js`), `Points`, splash `Points` |
+| WebGPU  | `precipitation/gpu-executor.js`: TSL compute over storage buffers (lazy) | instanced billboards and splash rings (node materials it builds)      |
 
-**TSL compute nodes are the canonical WebGPU particle path.** The `GPU*` classes
-own their node materials directly — they do not go through
-`src/webgpu/materials/`. Correspondingly, `RainMaterial.js` and
-`SplashMaterial.js` export a WebGL factory only, and the WebGL `RainSystem` /
-`SplashSystem` have no `initWebGPU()`: in WebGPU mode they are never constructed.
-Do not add WebGPU material adapters for these — extend the compute systems instead.
+The scene geometry comes from `SCENE_LAYOUT.volume` / `zones` and
+`SUNDIAL_DIMENSIONS` (`precipitation/layout.js`), so both executors wrap,
+collide and respawn against the same numbers. Respawns use TSL's PCG `hash`,
+reimplemented bit for bit in JS (`kernel-ops.js#pcgHash`) and seeded per zone,
+so the two executors move the same particles. The WebGPU parity spec checks
+this: after 240 steps all 4096 drops and the splash pool agree. A dial hit by
+drop `i` claims splash slot `i mod n` on both. WebGPU's high tier still gets a
+5× budget; the active fraction (`activeParticleCount`) is the same rule.
+`RainMaterial.js` and `SplashMaterial.js` stay WebGL-only. Do not add WebGPU
+material adapters for them; the GPU executor owns its node materials.
 
-`shaders/*.wgsl` are standalone experiments (issue #87) and are not wired into
-either path.
+`src/native/js-kernels.js#stepParticlesJS` (dust, and the C++ benchmark's
+lockstep copy under `bench/`) is no longer used by rain or snow.
+
+---
+
+## Single-source kernels (`src/webgpu/kernel-ops.js`)
+
+Three r181's `WebGLRenderer` cannot consume TSL, so GLSL and TSL used to be
+written twice by hand. A kernel is now one JS function `(k, inputs) => outputs`
+over a small op vocabulary (`add`, `mix`, `smoothstep`, `select`, `hash`, ...),
+and three executors run it:
+
+- `createJSOps()`: plain numbers. The CPU particle path, and the reference
+  that tests evaluate per pixel.
+- `createGLSLOps()`: emits SSA GLSL (`type _kN = expr;`). WebGL shader strings
+  are generated from it, with a "Generated from ..." header.
+- `createTSLOps(tsl)`: builds the TSL node graph for WebGPU materials and
+  compute.
+
+| Kernel                             | Used by                                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `materials/moon-kernel.js`         | Moon disk: Lommel–Seeliger terminator, earthshine, horizon warmth, penumbra, Danjon-tinted umbra |
+| `materials/sky-kernels.js`         | Sky-layer horizon fade, Milky Way, aurora                                                        |
+| `materials/atmosphere-march.js`    | Shared march step counts for the atmosphere LUT passes (GLSL and TSL)                            |
+| `effects/precipitation/kernels.js` | Rain, snow, splashes                                                                             |
+
+The atmosphere LUT passes themselves stay as hand-written GLSL plus TSL
+compute. They share every constant through `sky/atmosphere-params.js` and
+`atmosphere-march.js`.
+
+**TSL pitfall, `select`.** `createTSLOps().select` is
+`uniformFlow(select(...)).toVar()`, and both halves are needed:
+
+- Without `uniformFlow`, the ConditionalNode emits `if/else`. A subexpression
+  shared by both operands is then first built inside one branch and read
+  uninitialised in the other. The lit moon rendered black this way.
+- Without `.toVar()`, three r181 caches a uniform-flow select that several
+  later expressions reuse into a temp, and never emits the assignment. The
+  rain's dial height read garbage on the GPU.
+
+In compute, also bind every value an `If()` body needs with `.toVar()`
+_before_ the branch.
+
+### Why not `WebGPURenderer` on WebGL 2 everywhere
+
+This was evaluated as the alternative to generating GLSL:
+`WebGPURenderer({ forceWebGL: true })`, reachable as `?backend=webgl2-nodes`.
+The measurements, on SwiftShader at 1280×720, low tier, heavy rain:
+
+| Path                                   | rAF median | GPU time               |
+| -------------------------------------- | ---------- | ---------------------- |
+| native `WebGLRenderer`                 | 150 ms     | 103.6 ms (timer query) |
+| `WebGPURenderer`, WebGL 2 backend      | 322.6 ms   | 380 ms (timestamp)     |
+| `WebGPURenderer`, WebGPU (SwiftShader) | 650 ms     | —                      |
+
+The node renderer on WebGL 2 costs about 2.15× per frame. At medium tier it
+fails outright: the atmosphere LUT's `StorageTexture` compute has no WebGL 2
+path ("Uniform 'storageTexture' not declared"). Its frames also differed
+visibly (fog washed the scene white). So both renderers stay, and the shared
+kernels keep their shaders from drifting apart.
+
+---
+
+## Context options
+
+`resolveContextPolicy()` in `RendererFactory.js` picks `antialias` and
+`powerPreference`.
+
+- **MSAA vs FXAA.** Where the canvas is drawn at ≥ 2× the context drops MSAA
+  and the post chain runs FXAA. "Drawn at" means `min(devicePixelRatio,
+tier pixelRatioCap)`. Low and medium cap the ratio at 1.0 and 1.5, so a
+  DPR-3 phone on those tiers keeps MSAA. Before #193 the rule read the raw
+  DPR, and those phones drew 1× pixels with only FXAA. On WebGPU, `PassNode`
+  inherits `renderer.samples`, so MSAA also multisamples the bloom chain's
+  scene target. The re-measurement (SwiftShader Vulkan, `timestamp-query`,
+  high tier, DPR 2, 1280×720 physical) put the MSAA path at about 565 ms of
+  GPU time against about 551 ms for FXAA. The rule holds on WebGPU, and real
+  GPUs pay MSAA's bandwidth cost far more than a software rasteriser does.
+  `?aa=msaa|fxaa` pins either choice for measurement.
+- **`float32-filterable`: not requested on purpose, not needed.** The three
+  atmosphere LUTs are `rgba16float` on both backends, which core WebGPU and
+  WebGL 2 filter without any feature. A unit test rounds the baked
+  transmittance table through f16 and finds a worst bilinear-lookup error of
+  4.4×10⁻⁴, about 9× under one 8-bit display step. Three r181 already
+  requests every adapter feature it knows (the feature included) when the
+  adapter offers it, but nothing depends on it.
+
+---
+
+## Off the main thread
+
+`?offscreen=1` renders the clock scene in a worker on a transferred
+`OffscreenCanvas`. That covers both backends, the unified precipitation, and
+the shared lighting. The workers share the `{id, kind, payload}` protocol in
+`src/workers/rpc.js`. See `docs/OFFSCREEN_PROTOTYPE.md` for the design, the
+frame-time report, and what a full migration still needs.
 
 ---
 
@@ -104,10 +202,11 @@ either path.
 | Cloud volumetric lighting | ✅                   | ✅                      | Same sun forward-scatter / moon lobe / ambient / height-tint model, ported to TSL.                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Star twinkle              | ✅                   | ✅                      | Same position hash and twinkle curve.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | Star point size           | ✅ per-star `size`   | ✅ instanced sprites    | Catalog and planets are instanced sprites; filler stays 1 px. Three's WebGPU backend draws `THREE.Points` as 1-pixel primitives and ignores `sizeNode`, so `StarField.initWebGPU()` redraws the catalog and the planets as one instanced `THREE.Sprite` each, sized by `sizeNode ÷ screenDPR` to match `gl_PointSize`, with the sprite UV shaping the same soft disc as `gl_PointCoord`. The filler field (and the satellite layer) stay 1-px `Points` with size folded into brightness. |
-| Rain / snow / splashes    | CPU (native kernels) | GPU compute             | Different simulations by design; the WebGPU path also gets a 5× particle budget at the high tier.                                                                                                                                                                                                                                                                                                                                                                                        |
+| Rain / snow / splashes    | ✅ CPU executor      | ✅ TSL compute          | One kernel, two executors; checked particle for particle by the parity spec. WebGL draws streaks/points, WebGPU billboards/rings; WebGPU's high tier gets a 5× budget.                                                                                                                                                                                                                                                                                                                   |
 | Heat shimmer              | ✅ `ShaderPass`      | ✅ TSL `PostProcessing` | Both behind the `setHeatShimmer` member of the `PostProcessingPipeline` contract.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Bloom                     | ✅ `UnrealBloomPass` | ✅ `bloom()` node       |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Wet-ground reflection     | ✅                   | ✅                      | Screen-space sample of the reflection target.                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Moon terminator / eclipse | ✅ generated GLSL    | ✅ TSL                  | Same kernel: Lommel–Seeliger, earthshine, penumbra, umbra copper by Danjon L. Bit-identical across the two GPUs in the parity spec.                                                                                                                                                                                                                                                                                                                                                      |
 
 `src/webgpu/PostProcessingPipeline.js` defines the `PostProcessingPipeline`
 typedef: `render`, `setSize`, `setPixelRatio`, `setBloom`, `setHeatShimmer`,
@@ -118,10 +217,30 @@ throws — returns all six, so call sites do not need to feature-detect.
 
 ## Testing
 
-Playwright visual baselines run under SwiftShader, which is **WebGL-only**: the
-WebGPU path is not exercised in CI, and WebGPU-specific regressions will not be
-caught there. Node-level unit tests (`src/tests/webgpuMaterials.test.js`) cover
-the parts that can run headless — that the TSL graphs build, and that the
-backend split in `scene-objects.js` stays unambiguous. Anything beyond that needs
-a manual pass in a WebGPU-capable browser; `?forceWebGL=1` forces the fallback
-path for side-by-side comparison.
+- **Unit tests** (Node) build every TSL graph headless
+  (`webgpuMaterials.test.js`, `moonPhase.test.js`, `kernelOps.test.js`). They
+  check that the generated GLSL contains what the kernels say, and that each
+  material exposes the same uniforms on both backends.
+  `precipitation.test.js` covers the kernels and the CPU executor.
+  `skyEvents.test.js` drives the 2025-03-14 lunar eclipse through both moon
+  materials.
+- **WebGPU parity** (`e2e/parity.e2e.js`, Playwright project `webgpu`). This
+  runs in full Chromium on SwiftShader's Vulkan ICD, which exposes a WebGPU
+  adapter; the headless shell cannot back a WebGPU canvas. The harness
+  `e2e/parity/` renders each case with the native `WebGLRenderer` and with
+  `WebGPURenderer`, reads back float pixels, and checks both against the JS
+  executor of the same kernel at every pixel centre:
+    - moon: full, gibbous, quarter, crescent with earthshine, horizon warmth, a
+      penumbral eclipse, and umbral eclipses at Danjon 0 and 4. Both backends'
+      strips must match one committed image, `moon-parity.png`.
+    - aurora: rays, hem, and colour ramp.
+    - precipitation: the TSL compute against the CPU executor, from the same
+      seed.
+- **Visual baselines** (`visual.e2e.js`, project `chromium`) are WebGL on
+  SwiftShader GL, as before.
+- `?forceWebGL=1` forces the fallback path for side-by-side comparison, and
+  `?backend=webgl2-nodes` runs the node renderer on WebGL 2.
+
+Run the WebGPU project locally with `npx playwright test --project=webgpu`. In
+a container whose preinstalled Chromium doesn't match the pinned Playwright,
+set `PLAYWRIGHT_CHROMIUM_PATH`.
