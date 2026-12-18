@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { auroraFragmentShader, auroraVertexShader } from '../../shaders.js';
+import { createTSLOps } from '../kernel-ops.js';
+import { auroraKernel, horizonFadeKernel } from './sky-kernels.js';
 
 /**
  * Shared blend state for both backends. An aurora is emitted light, so it adds
@@ -33,8 +35,9 @@ export function createAuroraMaterial() {
 }
 
 /**
- * TSL port for the WebGPU backend: the same rays, hem, colour ramp, horizon
- * fade, and additive blend. Node materials take log depth from the renderer.
+ * WebGPU material built from the same kernel as the GLSL
+ * (`sky-kernels.js#auroraKernel`): rays, hem, colour ramp, horizon fade, and
+ * the additive blend. Node materials take log depth from the renderer.
  * Drive it through `material.userData.auroraUniforms`, which mirrors the WebGL
  * material's `uniforms` block. Synchronous, like the Milky Way's.
  *
@@ -42,31 +45,27 @@ export function createAuroraMaterial() {
  * @returns {import('three/webgpu').MeshBasicNodeMaterial}
  */
 export function buildAuroraMaterialWebGPU({ webgpu, tsl }) {
-    const { attribute, mix, positionWorld, sin, smoothstep, uniform, uv, vec3 } = tsl;
+    const { attribute, positionWorld, uniform, uv } = tsl;
 
     const uOpacity = uniform(0);
     const uTime = uniform(0);
     const uHorizonRadius = uniform(1);
 
+    // Same kernels the GLSL in shaders.js is generated from.
+    const k = createTSLOps(tsl);
     const coords = uv();
-    const u = coords.x;
-    const v = coords.y;
-    const seed = attribute('aSeed', 'float');
-
-    const rays = sin(u.mul(83.0).add(seed.mul(13.0)).add(uTime.mul(0.55)))
-        .mul(sin(u.mul(31.0).sub(uTime.mul(0.23)).add(seed.mul(5.0))))
-        .mul(0.5)
-        .add(0.5)
-        .clamp(0.0, 1.0)
-        .mul(0.55)
-        .add(0.45);
-    const hem = smoothstep(0.0, 0.07, v).mul(v.oneMinus().pow(1.7));
-    const ends = smoothstep(0.0, 0.18, u).mul(smoothstep(0.0, 0.18, u.oneMinus()));
-    const horizon = smoothstep(-0.03, 0.04, positionWorld.y.div(uHorizonRadius.max(1.0)));
+    const out = auroraKernel(k, {
+        u: coords.x,
+        v: coords.y,
+        seed: attribute('aSeed', 'float'),
+        uTime,
+        uOpacity,
+        horizon: horizonFadeKernel(k, positionWorld.y, uHorizonRadius)
+    });
 
     const material = new webgpu.MeshBasicNodeMaterial({ ...AURORA_MATERIAL_STATE });
-    material.colorNode = mix(vec3(0.22, 1.0, 0.52), vec3(0.78, 0.22, 0.52), smoothstep(0.35, 0.95, v));
-    material.opacityNode = uOpacity.mul(hem).mul(ends).mul(rays).mul(horizon);
+    material.colorNode = out.color;
+    material.opacityNode = out.alpha;
 
     material.userData.auroraUniforms = { uOpacity, uTime, uHorizonRadius };
     return material;

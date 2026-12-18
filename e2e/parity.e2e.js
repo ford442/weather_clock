@@ -47,3 +47,12 @@ test('moon: crater grain agrees between the two GPUs', async ({ page }) => {
     // ±0.1 by design, so allow a little drift but not a different pattern.
     for (const c of cases) expect(c.meanAbs, c.name).toBeLessThan(0.01);
 });
+
+test('aurora: rays, hem and colour ramp match across backends', async ({ page }) => {
+    await openHarness(page);
+    const r = await page.evaluate(() => window.parity.aurora());
+    // WebGL discards alpha ≤ 0.002 (SKY_LAYER_SHADING.discardBelow); WebGPU blends it.
+    expect(r.webglVsWebgpu.maxAbs).toBeLessThan(0.0025);
+    expect(r.webglVsReference.meanAbs).toBeLessThan(1e-3);
+    expect(r.webgpuVsReference.maxAbs).toBeLessThan(2e-3);
+});

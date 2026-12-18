@@ -1,4 +1,7 @@
 import * as THREE from 'three';
+import { ATMOSPHERE_MARCH } from './webgpu/materials/atmosphere-march.js';
+import { createGLSLOps, glslFloat } from './webgpu/kernel-ops.js';
+import { SKY_LAYER_SHADING, auroraKernel, horizonFadeKernel, milkyWayKernel } from './webgpu/materials/sky-kernels.js';
 
 // src/shaders.js
 // Aether Architect: Verified
@@ -269,9 +272,18 @@ ${LOG_DEPTH_FRAGMENT}
  * brightness (a). Depth comes from the log-depth chunks like every other sky
  * shader — nothing here writes `gl_FragDepth` or pins `gl_Position.z`.
  */
-export const milkyWayVertexShader = `
+/**
+ * Vertex half shared by the Milky Way and the aurora: world position, uv, and
+ * the horizon fade (kernel: webgpu/materials/sky-kernels.js#horizonFadeKernel).
+ * @param {string} [extraDeclarations]
+ * @param {string} [extraBody]
+ */
+function skyLayerVertexShader(extraDeclarations = '', extraBody = '') {
+    const k = createGLSLOps({ prefix: '_h' });
+    const horizon = horizonFadeKernel(k, k.input('worldPosition.y', 'float'), k.input('uHorizonRadius', 'float'));
+    return `
 uniform float uHorizonRadius;
-varying vec2 vUv;
+${extraDeclarations}varying vec2 vUv;
 varying float vHorizon;
 
 ${LOG_DEPTH_VERTEX_PARS}
@@ -280,12 +292,32 @@ void main() {
     gl_Position = projectionMatrix * viewMatrix * worldPosition;
 ${LOG_DEPTH_VERTEX}
     vUv = uv;
-    // Same horizon fade as the stars, so the band sinks with them.
-    vHorizon = smoothstep(-0.03, 0.04, worldPosition.y / max(1.0, uHorizonRadius));
+${extraBody}${k.emit()}
+    vHorizon = ${horizon.s};
 }
 `;
+}
 
-export const milkyWayFragmentShader = `
+/** @param {ReturnType<typeof createGLSLOps>} k @param {{color: {s: string}, alpha: {s: string}}} out */
+function skyLayerFragmentTail(k, out) {
+    return `${k.emit()}
+    if (${out.alpha.s} <= ${glslFloat(SKY_LAYER_SHADING.discardBelow)}) discard;
+    gl_FragColor = vec4(${out.color.s}, ${out.alpha.s});`;
+}
+
+/** Generated from webgpu/materials/sky-kernels.js — edit the kernel, not this text. */
+export const milkyWayVertexShader = skyLayerVertexShader();
+
+export const milkyWayFragmentShader = (() => {
+    const k = createGLSLOps();
+    const out = milkyWayKernel(k, {
+        bandColor: k.input('band.rgb', 'vec3'),
+        bandAlpha: k.input('band.a', 'float'),
+        uOpacity: k.input('uOpacity', 'float'),
+        uIntensity: k.input('uIntensity', 'float'),
+        horizon: k.input('vHorizon', 'float')
+    });
+    return `
 uniform sampler2D uMap;
 uniform float uOpacity;
 uniform float uIntensity;
@@ -295,39 +327,35 @@ ${LOG_DEPTH_FRAGMENT_PARS}
 void main() {
 ${LOG_DEPTH_FRAGMENT}
     vec4 band = texture2D(uMap, vUv);
-    float alpha = band.a * uOpacity * uIntensity * vHorizon;
-    if (alpha <= 0.002) discard;
-    gl_FragColor = vec4(band.rgb, alpha);
+${skyLayerFragmentTail(k, out)}
 }
 `;
+})();
 
 /**
  * The aurora curtain. Ribbons standing on the sky toward the geomagnetic pole,
  * in the local (alt/az) frame rather than the star field's equatorial group.
- * uv.x runs along a ribbon, uv.y from its bright lower hem (0) up into the
- * fading red top (1); `aSeed` decorrelates the ribbons. The traveling wave is
- * `uTime`, which the CPU holds still under reduced motion. Log depth only —
- * no `gl_FragDepth`.
+ * Shading lives in webgpu/materials/sky-kernels.js#auroraKernel (uv.x along a
+ * ribbon, uv.y from the bright lower hem up into the red top, `aSeed`
+ * decorrelating ribbons, `uTime` the travelling wave the CPU holds still under
+ * reduced motion). Log depth only — no `gl_FragDepth`.
  */
-export const auroraVertexShader = `
-uniform float uHorizonRadius;
-attribute float aSeed;
-varying vec2 vUv;
-varying float vSeed;
-varying float vHorizon;
+export const auroraVertexShader = skyLayerVertexShader(
+    'attribute float aSeed;\nvarying float vSeed;\n',
+    '    vSeed = aSeed;\n'
+);
 
-${LOG_DEPTH_VERTEX_PARS}
-void main() {
-    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * viewMatrix * worldPosition;
-${LOG_DEPTH_VERTEX}
-    vUv = uv;
-    vSeed = aSeed;
-    vHorizon = smoothstep(-0.03, 0.04, worldPosition.y / max(1.0, uHorizonRadius));
-}
-`;
-
-export const auroraFragmentShader = `
+export const auroraFragmentShader = (() => {
+    const k = createGLSLOps();
+    const out = auroraKernel(k, {
+        u: k.input('vUv.x', 'float'),
+        v: k.input('vUv.y', 'float'),
+        seed: k.input('vSeed', 'float'),
+        uTime: k.input('uTime', 'float'),
+        uOpacity: k.input('uOpacity', 'float'),
+        horizon: k.input('vHorizon', 'float')
+    });
+    return `
 uniform float uOpacity;
 uniform float uTime;
 varying vec2 vUv;
@@ -336,19 +364,10 @@ varying float vHorizon;
 ${LOG_DEPTH_FRAGMENT_PARS}
 void main() {
 ${LOG_DEPTH_FRAGMENT}
-    float u = vUv.x;
-    float v = vUv.y;
-    // Vertical rays drifting along the curtain.
-    float rays = sin(u * 83.0 + vSeed * 13.0 + uTime * 0.55) * sin(u * 31.0 - uTime * 0.23 + vSeed * 5.0);
-    rays = 0.45 + 0.55 * clamp(rays * 0.5 + 0.5, 0.0, 1.0);
-    float hem = smoothstep(0.0, 0.07, v) * pow(1.0 - v, 1.7);
-    float ends = smoothstep(0.0, 0.18, u) * smoothstep(0.0, 0.18, 1.0 - u);
-    vec3 color = mix(vec3(0.22, 1.0, 0.52), vec3(0.78, 0.22, 0.52), smoothstep(0.35, 0.95, v));
-    float alpha = uOpacity * hem * ends * rays * vHorizon;
-    if (alpha <= 0.002) discard;
-    gl_FragColor = vec4(color, alpha);
+${skyLayerFragmentTail(k, out)}
 }
 `;
+})();
 
 // ---------------------------------------------------------------------------
 // Physically based atmosphere (Hillaire 2020). Lengths in km, coefficients in
@@ -453,7 +472,7 @@ void main() {
     float mu = d <= 0.0 ? 1.0 : clamp((H * H - rho * rho - d * d) / (2.0 * r * d), -1.0, 1.0);
     vec3 depth = vec3(0.0);
     float previous = 0.0;
-    const int STEPS = 40;
+    const int STEPS = ${ATMOSPHERE_MARCH.transmittanceSteps};
     for (int i = 1; i <= STEPS; i++) {
         float t = d * pow(float(i) / float(STEPS), 2.0);
         float mid = 0.5 * (previous + t);
@@ -478,8 +497,8 @@ void main() {
     vec3 origin = vec3(0.0, r, 0.0);
     vec3 lum = vec3(0.0);
     vec3 fms = vec3(0.0);
-    const int DIRS = 64;
-    const int STEPS = 20;
+    const int DIRS = ${ATMOSPHERE_MARCH.multiScatterDirections};
+    const int STEPS = ${ATMOSPHERE_MARCH.multiScatterSteps};
     const float GOLDEN = 2.399963229728653;
     for (int k = 0; k < DIRS; k++) {
         float z = 1.0 - (2.0 * float(k) + 1.0) / float(DIRS);
@@ -575,7 +594,7 @@ void main() {
     float hitGround;
     float len = atmoRayLength(r, dir.y, hitGround);
     len = min(len, 400.0);
-    const int STEPS = 30;
+    const int STEPS = ${ATMOSPHERE_MARCH.skyViewSteps};
     vec3 origin = vec3(0.0, r, 0.0);
     vec3 throughput = vec3(1.0);
     vec3 radiance = vec3(0.0);

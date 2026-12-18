@@ -12,6 +12,9 @@
 import * as THREE from 'three';
 import { createMoonMaterial, buildMoonMaterialWebGPU } from '../../src/webgpu/materials/MoonMaterial.js';
 import { MOON_SHADING, shadeMoonReference } from '../../src/webgpu/materials/moon-kernel.js';
+import { createAuroraMaterial, buildAuroraMaterialWebGPU } from '../../src/webgpu/materials/AuroraMaterial.js';
+import { auroraKernel } from '../../src/webgpu/materials/sky-kernels.js';
+import { createJSOps } from '../../src/webgpu/kernel-ops.js';
 
 const SIZE = 96;
 const CAMERA_Z = 5;
@@ -251,9 +254,109 @@ async function moonGrain() {
     return MOON_CASES.map((testCase, i) => ({ name: testCase.name, ...compareBuffers(webgl[i], webgpu[i]) }));
 }
 
+// ---------------------------------------------------------------------------
+// Aurora: a unit quad with uv = [0,1]², lifted above the horizon fade, drawn
+// additively on black, so each pixel is colour × alpha.
+// ---------------------------------------------------------------------------
+const AURORA_SEED = 0.37;
+const AURORA_TIME = 2.5;
+
+function auroraScene(material) {
+    const geometry = new THREE.PlaneGeometry(2, 2);
+    geometry.setAttribute('aSeed', new THREE.Float32BufferAttribute(new Array(4).fill(AURORA_SEED), 1));
+    const scene = new THREE.Scene();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.y = 3; // world y ≥ 2 → horizon fade = 1 with uHorizonRadius = 1
+    scene.add(mesh);
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 20);
+    camera.position.set(0, 3, 5);
+    camera.lookAt(0, 3, 0);
+    camera.updateMatrixWorld();
+    return { scene, camera };
+}
+
+function auroraReference(px, py) {
+    const k = createJSOps();
+    const out = auroraKernel(k, {
+        u: (px + 0.5) / SIZE,
+        v: (py + 0.5) / SIZE,
+        seed: AURORA_SEED,
+        uTime: AURORA_TIME,
+        uOpacity: 1,
+        horizon: 1
+    });
+    return out.color.map((c) => c * out.alpha);
+}
+
+function compareAurora(pixels) {
+    let sum = 0;
+    let max = 0;
+    for (let py = 0; py < SIZE; py++) {
+        for (let px = 0; px < SIZE; px++) {
+            const ref = auroraReference(px, py);
+            const i = (py * SIZE + px) * 4;
+            for (let c = 0; c < 3; c++) {
+                const d = Math.abs(pixels[i + c] - ref[c]);
+                sum += d;
+                if (d > max) max = d;
+            }
+        }
+    }
+    return { meanAbs: sum / (SIZE * SIZE * 3), maxAbs: max };
+}
+
+async function aurora() {
+    const setUniforms = (u) => {
+        u.uOpacity.value = 1;
+        u.uTime.value = AURORA_TIME;
+        u.uHorizonRadius.value = 1;
+    };
+    const gl = new THREE.WebGLRenderer({ antialias: false });
+    gl.setSize(SIZE, SIZE);
+    const glMaterial = createAuroraMaterial();
+    setUniforms(glMaterial.uniforms);
+    const glScene = auroraScene(glMaterial);
+    const glTarget = new THREE.WebGLRenderTarget(SIZE, SIZE, { type: THREE.FloatType });
+    gl.setRenderTarget(glTarget);
+    gl.setClearColor(0x000000, 1);
+    gl.clear();
+    gl.render(glScene.scene, glScene.camera);
+    const glPixels = new Float32Array(SIZE * SIZE * 4);
+    gl.readRenderTargetPixels(glTarget, 0, 0, SIZE, SIZE, glPixels);
+    gl.dispose();
+
+    const [webgpu, tsl] = await Promise.all([import('three/webgpu'), import('three/tsl')]);
+    const gpu = new webgpu.WebGPURenderer({ antialias: false });
+    await gpu.init();
+    gpu.setSize(SIZE, SIZE);
+    const gpuMaterial = buildAuroraMaterialWebGPU({ webgpu, tsl });
+    setUniforms(gpuMaterial.userData.auroraUniforms);
+    const gpuScene = auroraScene(gpuMaterial);
+    const gpuTarget = new THREE.RenderTarget(SIZE, SIZE, { type: THREE.FloatType });
+    gpu.setRenderTarget(gpuTarget);
+    gpu.setClearColor(0x000000, 1);
+    gpu.clear();
+    gpu.render(gpuScene.scene, gpuScene.camera);
+    const gpuPixels = flipRows(new Float32Array(await gpu.readRenderTargetPixelsAsync(gpuTarget, 0, 0, SIZE, SIZE)));
+    gpu.dispose();
+
+    return {
+        webglVsReference: compareAurora(glPixels),
+        webgpuVsReference: compareAurora(gpuPixels),
+        webglVsWebgpu: (() => {
+            let max = 0;
+            for (let i = 0; i < glPixels.length; i += 4) {
+                for (let c = 0; c < 3; c++) max = Math.max(max, Math.abs(glPixels[i + c] - gpuPixels[i + c]));
+            }
+            return { maxAbs: max };
+        })()
+    };
+}
+
 window.parity = {
     moon,
     moonGrain,
+    aurora,
     size: SIZE,
     // For ad-hoc debugging from the console / page.evaluate.
     modules: async () => ({ THREE, webgpu: await import('three/webgpu'), tsl: await import('three/tsl') })

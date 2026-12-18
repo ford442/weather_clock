@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { milkyWayFragmentShader, milkyWayVertexShader } from '../../shaders.js';
+import { createTSLOps } from '../kernel-ops.js';
+import { horizonFadeKernel, milkyWayKernel } from './sky-kernels.js';
 
 /**
  * Shared blend state for both backends. The band is light added to the sky,
@@ -36,8 +38,8 @@ export function createMilkyWayMaterial(map, { intensity = 1 } = {}) {
 }
 
 /**
- * TSL port for the WebGPU backend. Same inputs, same horizon fade, same
- * additive blend; node materials take log depth from the renderer, so there is
+ * WebGPU material built from the same kernel as the GLSL
+ * (`sky-kernels.js#milkyWayKernel`): same inputs, horizon fade, and additive blend; node materials take log depth from the renderer, so there is
  * no depth code here either. Drive it through `material.userData.bandUniforms`,
  * which mirrors the WebGL material's `uniforms` block.
  *
@@ -50,17 +52,26 @@ export function createMilkyWayMaterial(map, { intensity = 1 } = {}) {
  * @returns {import('three/webgpu').MeshBasicNodeMaterial}
  */
 export function buildMilkyWayMaterialWebGPU({ webgpu, tsl }, map, { intensity = 1 } = {}) {
-    const { positionWorld, smoothstep, texture, uniform, uv } = tsl;
+    const { positionWorld, texture, uniform, uv } = tsl;
 
     const uOpacity = uniform(0);
     const uIntensity = uniform(intensity);
     const uHorizonRadius = uniform(1);
 
-    const material = new webgpu.MeshBasicNodeMaterial({ ...BAND_MATERIAL_STATE });
+    // Same kernels the GLSL in shaders.js is generated from.
+    const k = createTSLOps(tsl);
     const band = texture(map, uv());
-    const horizon = smoothstep(-0.03, 0.04, positionWorld.y.div(uHorizonRadius.max(1.0)));
-    material.colorNode = band.rgb;
-    material.opacityNode = band.a.mul(uOpacity).mul(uIntensity).mul(horizon);
+    const out = milkyWayKernel(k, {
+        bandColor: band.rgb,
+        bandAlpha: band.a,
+        uOpacity,
+        uIntensity,
+        horizon: horizonFadeKernel(k, positionWorld.y, uHorizonRadius)
+    });
+
+    const material = new webgpu.MeshBasicNodeMaterial({ ...BAND_MATERIAL_STATE });
+    material.colorNode = out.color;
+    material.opacityNode = out.alpha;
 
     material.userData.bandUniforms = { uOpacity, uIntensity, uHorizonRadius };
     return material;
