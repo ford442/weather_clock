@@ -31,7 +31,7 @@ export const CLOUD_LAYER_VARIABLES = 'cloud_cover_low,cloud_cover_mid,cloud_cove
  */
 export const UPPER_AIR_VARIABLES =
     'freezing_level_height,wind_speed_850hPa,wind_direction_850hPa,wind_speed_500hPa,wind_direction_500hPa,wind_speed_250hPa,wind_direction_250hPa';
-const FORECAST_HOURLY_VARIABLES = `${FORECAST_VARIABLES},precipitation_probability,${CLOUD_LAYER_VARIABLES},${UPPER_AIR_VARIABLES}`;
+const FORECAST_HOURLY_VARIABLES = `${FORECAST_VARIABLES},precipitation_probability,cape,${CLOUD_LAYER_VARIABLES},${UPPER_AIR_VARIABLES}`;
 // The archive has no UV / precipitation probability / visibility, and ERA5 on
 // Open-Meteo serves no pressure levels; it does carry the layer split.
 const ARCHIVE_HOURLY_VARIABLES = `temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,rain,showers,snowfall,pressure_msl,${CLOUD_LAYER_VARIABLES}`;
@@ -100,6 +100,7 @@ export function parseHourlyPoint(hourly, i) {
         showers: hourly.showers ? hourly.showers[i] : 0,
         snowfall: hourly.snowfall ? hourly.snowfall[i] : 0,
         pressure: hourly.pressure_msl ? hourly.pressure_msl[i] : 1013.25,
+        ...(typeof hourly.cape?.[i] === 'number' ? { cape: hourly.cape[i] } : {}),
         ...parseCloudFields(hourly, i)
     };
 }

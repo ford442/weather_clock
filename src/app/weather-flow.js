@@ -104,6 +104,10 @@ export function createWeatherFlow({ state, weatherService, groundEffects, shared
      * @param {{retrying?: boolean}} [options] more live attempts are underway
      */
     function renderWeatherData(data, { retrying = false } = {}) {
+        // A refresh (or a failed nowcast) keeps the nowcast already held for this
+        // spot, so arriving rain does not blink out. Its timestamps are absolute.
+        const held = state.weatherData?.nowcast;
+        if (!data.nowcast && held && isForActiveSpot(held)) data.nowcast = held;
         state.weatherData = data;
         groundEffects.setLatitude(weatherService.latitude);
         updateWeatherDisplay(data, weatherService);
@@ -136,6 +140,8 @@ export function createWeatherFlow({ state, weatherService, groundEffects, shared
     async function applyWeatherData(data) {
         renderWeatherData(data);
 
+        // Inside the caller's in-flight guard, so nowcast requests never stack.
+        await loadNowcast(data);
         await loadDailyForecast();
         await loadAirQualityAndAlerts();
         // Health opens once the air-quality attempt is over, found or not. Skip if a newer payload has replaced this one.
@@ -144,6 +150,22 @@ export function createWeatherFlow({ state, weatherService, groundEffects, shared
         }
 
         if (data.isCached && isWeatherRateLimited(data.liveError)) handleRateLimited(data.liveError);
+    }
+
+    /** @param {Nowcast} nowcast */
+    function isForActiveSpot(nowcast) {
+        return nowcast.latitude === weatherService.latitude && nowcast.longitude === weatherService.longitude;
+    }
+
+    /**
+     * Attach the minute-resolution nowcast. Stale payloads skip it: their live
+     * update just failed.
+     * @param {WeatherData} data
+     */
+    async function loadNowcast(data) {
+        if (data.isCached) return;
+        const nowcast = await weatherService.fetchNowcast();
+        if (nowcast && state.weatherData === data && isForActiveSpot(nowcast)) data.nowcast = nowcast;
     }
 
     /** Header text for a location whose weather could not be loaded. */

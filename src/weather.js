@@ -32,6 +32,7 @@ import {
 } from './weather/geocode.js';
 import { fetchHistoricalYearAgo, fetchRegionalWeather, getPredictionAccuracy } from './weather/analytics.js';
 import { fetchAirQuality, fetchAlerts, fetchDailyForecast } from './weather/feeds.js';
+import { fetchNowcast } from './net/nowcast.js';
 
 export { WeatherServiceError, DEFAULT_LOCATION_NAME };
 
@@ -358,6 +359,22 @@ export class WeatherService {
      */
     fetchAlerts() {
         return fetchAlerts(this);
+    }
+
+    /**
+     * Minute-resolution precipitation for the active location (`net/nowcast.js`).
+     * Best-effort and never cached here: a failure yields null and the hourly
+     * timeline carries on alone.
+     * @returns {Promise<Nowcast|null>}
+     */
+    async fetchNowcast() {
+        if (this.latitude == null || this.longitude == null) return null;
+        try {
+            return await fetchNowcast((url) => this.fetchJSON(url), this.latitude, this.longitude);
+        } catch (error) {
+            console.warn('Failed to load precipitation nowcast:', error);
+            return null;
+        }
     }
 
     /**

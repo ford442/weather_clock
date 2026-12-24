@@ -30,7 +30,14 @@ export const TEMPORAL_BAND_CONFIG = Object.freeze({
     redrawThreshold: 0.02,
     gradientTextureWidth: 256,
     gradientTextureHeight: 64,
-    flowTextureSize: 128
+    flowTextureSize: 128,
+    /** Peak opacity of the darkening and of the streaks over the future shoulder. */
+    arrivalShadeOpacity: 0.9,
+    arrivalStreakOpacity: 0.95,
+    /** How far across the band the arrival reaches, from the right edge, at full strength. */
+    arrivalReach: 0.42,
+    /** Streak scroll speed in tiles/second. */
+    arrivalFall: 1.4
 });
 
 /**
@@ -155,8 +162,100 @@ export class TemporalBand {
         this.flowMesh.position.z = 0.05;
         this.group.add(this.flowMesh);
 
+        this._arrival = 0;
+        this.streakTexture = this._createStreakTexture();
+        this.shadeMesh = this._createArrivalShoulder(0.1, { color: 0x0e1526 });
+        this.streakMesh = this._createArrivalShoulder(0.15, { map: this.streakTexture, color: 0xbcd4ff });
+
         this._drawGradient([0.5, 0.6, 0.8], [0.55, 0.6, 0.75], [0.6, 0.6, 0.7], { warmShoulder: 0, presentGlow: 0.4 });
         this.scene.add(this.group);
+    }
+
+    /**
+     * One layer of the arriving-precipitation cue on the future edge: a plane
+     * anchored at its right edge (so it grows leftward), transparent at the left.
+     * @param {number} z
+     * @param {THREE.MeshBasicMaterialParameters} params
+     */
+    _createArrivalShoulder(z, params) {
+        const cfg = TEMPORAL_BAND_CONFIG;
+        const width = cfg.width * cfg.arrivalReach;
+        const height = cfg.height * 0.8;
+        const geometry = new THREE.PlaneGeometry(width, height, 8, 4);
+        geometry.translate(-width / 2, 0, 0);
+        const position = geometry.attributes.position;
+        const colors = new Float32Array(position.count * 4);
+        for (let i = 0; i < position.count; i++) {
+            const across = 1 + position.getX(i) / width; // 0 left .. 1 right
+            const up = (position.getY(i) / height) * 2; // -1 .. 1
+            const alpha = clamp(across * 1.6, 0, 1) * clamp((1 - across) * 6 + 0.35, 0, 1) * clamp(1 - up * up, 0, 1);
+            colors.set([1, 1, 1, alpha], i * 4);
+        }
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+
+        const mesh = new THREE.Mesh(
+            geometry,
+            new THREE.MeshBasicMaterial({
+                vertexColors: true,
+                transparent: true,
+                opacity: 0,
+                depthWrite: false,
+                side: THREE.DoubleSide,
+                ...params
+            })
+        );
+        mesh.position.set(cfg.width / 2, 0, z);
+        mesh.visible = false;
+        this.group.add(mesh);
+        return mesh;
+    }
+
+    /** Tiling slanted strokes, leaning the way they travel: down and toward the past. */
+    _createStreakTexture() {
+        const size = TEMPORAL_BAND_CONFIG.flowTextureSize;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+        for (let i = 0; i < 14; i++) {
+            const x = ((i * 47) % size) + 6;
+            const y = (i * 29) % (size - 30);
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x - 8, y + 26);
+            ctx.stroke();
+        }
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.wrapS = THREE.RepeatWrapping;
+        texture.wrapT = THREE.RepeatWrapping;
+        texture.repeat.set(5, 3);
+        return texture;
+    }
+
+    /**
+     * @param {{strength: number, kind: 'rain'|'snow'}|null} arrival
+     * @param {number} delta seconds
+     * @param {boolean} still hold the streaks in place (reduced motion)
+     */
+    _updateArrival(arrival, delta, still) {
+        const cfg = TEMPORAL_BAND_CONFIG;
+        this._arrival += ((arrival?.strength ?? 0) - this._arrival) * Math.min(1, delta * 1.5);
+        const strength = this._arrival < 0.005 ? 0 : this._arrival;
+        for (const mesh of [this.shadeMesh, this.streakMesh]) {
+            mesh.visible = strength > 0;
+            mesh.scale.x = 0.35 + strength * 0.65;
+        }
+        if (strength === 0) return;
+        this.shadeMesh.material.opacity = cfg.arrivalShadeOpacity * strength;
+        this.streakMesh.material.opacity = cfg.arrivalStreakOpacity * strength;
+        if (still) return;
+        const speed = arrival?.kind === 'snow' ? 0.25 : 1;
+        const step = delta * cfg.arrivalFall * speed;
+        this.streakTexture.offset.x = (this.streakTexture.offset.x + step * 0.3) % 1;
+        this.streakTexture.offset.y = (this.streakTexture.offset.y + step) % 1;
     }
 
     /** Tiling chevron strip: a soft arrow pointing along +X, used for the trend flow. */
@@ -260,11 +359,14 @@ export class TemporalBand {
     /**
      * @param {import('../temporal-narrative.js').TemporalNarrative} narrative
      * @param {number} delta - Seconds since the previous frame.
+     * @param {{strength: number, kind: 'rain'|'snow'}|null} [arrival] - precipitation on its way.
+     * @param {boolean} [reducedMotion]
      */
-    update(narrative, delta = 0.016) {
+    update(narrative, delta = 0.016, arrival = null, reducedMotion = false) {
         if (!this.group.visible || !narrative) return;
         const cfg = TEMPORAL_BAND_CONFIG;
         this._time += delta;
+        this._updateArrival(arrival, delta, reducedMotion);
 
         const colors = /** @type {[number, number, number][]} */ ([
             zoneRgb(narrative.past.warmth),
@@ -320,5 +422,10 @@ export class TemporalBand {
         this.flowMaterial.dispose();
         this.gradientTexture.dispose();
         this.flowTexture.dispose();
+        for (const mesh of [this.shadeMesh, this.streakMesh]) {
+            mesh.geometry.dispose();
+            mesh.material.dispose();
+        }
+        this.streakTexture.dispose();
     }
 }

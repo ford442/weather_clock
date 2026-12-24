@@ -8,6 +8,7 @@ import { StarField } from './star-field.js';
 import { FogEffect } from './fog-effect.js';
 import { SplashSystem } from './splash-system.js';
 import { LightningBoltSystem } from './lightning-bolt-system.js';
+import { lightningRatePerSecond, strikeDistanceKm } from './lightning-activity.js';
 import { SCENE_LAYOUT } from '../scene-layout.js';
 import { TemporalBand } from './temporal-band.js';
 import { computeTemporalNarrative } from '../temporal-narrative.js';
@@ -154,6 +155,8 @@ export class WeatherEffects {
         this.raycaster = new THREE.Raycaster();
         this.downVector = new THREE.Vector3(0, -1, 0);
         this.flashIntensity = 0;
+        /** Notional distance of the latest strike, for the thunder delay. */
+        this.lightningDistanceKm = strikeDistanceKm(0.5);
         this._vignetteMode = false;
         this.reducedMotion = false;
         /** @type {ReturnType<typeof setTimeout>|null} */
@@ -582,7 +585,7 @@ export class WeatherEffects {
         });
         this.narrative = narrative;
         this._applyNarrative(narrative);
-        this.temporalBand?.update(narrative, delta);
+        this.temporalBand?.update(narrative, delta, forecast.arrival ?? null, this.reducedMotion);
         this.cloudVolume?.update({ past, current, forecast, delta, narrative });
 
         const pCovers = this._billboardCovers(past, p);
@@ -642,11 +645,15 @@ export class WeatherEffects {
             this.starField.update(sunPos);
         }
 
-        if (p.code >= 95 || c.code >= 95 || f.code >= 95) {
-            if (Math.random() < 0.01) {
-                this.createLightning();
-            }
-        }
+        // Bolts fall in the present zone; storms either side count for half.
+        this._strikeAt(
+            Math.max(
+                lightningRatePerSecond(current),
+                0.5 * lightningRatePerSecond(past),
+                0.5 * lightningRatePerSecond(forecast)
+            ),
+            delta
+        );
 
         this.splashSystem.update(lightColor, delta);
         this.lightningBolts?.update(delta);
@@ -654,6 +661,19 @@ export class WeatherEffects {
 
     getLightningFlash() {
         return this.flashIntensity;
+    }
+
+    getLightningDistanceKm() {
+        return this.lightningDistanceKm;
+    }
+
+    /**
+     * Roll for a strike, independent of frame rate.
+     * @param {number} ratePerSecond
+     * @param {number} delta seconds
+     */
+    _strikeAt(ratePerSecond, delta) {
+        if (ratePerSecond > 0 && Math.random() < 1 - Math.exp(-ratePerSecond * delta)) this.createLightning();
     }
 
     getSceneLayout() {
@@ -673,6 +693,8 @@ export class WeatherEffects {
             minZ + Math.random() * (maxZ - minZ)
         );
         this.lightningLight.visible = true;
+        // The default camera looks toward -Z, so the back of the volume is farthest.
+        this.lightningDistanceKm = strikeDistanceKm((maxZ - this.lightningLight.position.z) / (maxZ - minZ));
 
         this.lightningBolts?.spawnBolt(this.lightningLight.position, 0);
 
@@ -765,7 +787,7 @@ export class WeatherEffects {
 
         if (sunPos) this.starField.update(sunPos);
 
-        if (code >= 95 && Math.random() < 0.012) this.createLightning();
+        this._strikeAt(lightningRatePerSecond(weatherSnap), delta);
 
         this.splashSystem.update(lightColor, delta);
         this.lightningBolts?.update(delta);

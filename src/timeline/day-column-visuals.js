@@ -1020,3 +1020,101 @@ export class CloudStrata {
         this.group.parent?.remove(this.group);
     }
 }
+
+/**
+ * The temperature → height scale every column shares, so ghost bands and range
+ * rings can be compared from day to day.
+ * @param {Array<{tempMin: number|null, tempMax: number|null, normal?: ClimatologyDayNormal|null}>} days
+ * @returns {{min: number, max: number}|null} null when no day has a temperature
+ */
+export function temperatureScale(days) {
+    const values = days
+        .flatMap((d) => [d.tempMin, d.tempMax, d.normal?.min, d.normal?.max])
+        .filter((v) => typeof v === 'number' && Number.isFinite(v));
+    if (values.length === 0) return null;
+    const min = Math.min(.../** @type {number[]} */ (values));
+    const max = Math.max(.../** @type {number[]} */ (values));
+    return { min, max: max > min ? max : min + 1 };
+}
+
+/**
+ * Height on a column (local, centred on 0) of a temperature on the shared scale.
+ * The ends are inset so a ring never sits on a cap.
+ * @param {number} temp
+ * @param {{min: number, max: number}} scale
+ * @param {number} height column height
+ */
+export function temperatureToY(temp, scale, height) {
+    const k = Math.max(0, Math.min(1, (temp - scale.min) / (scale.max - scale.min)));
+    return height * (0.08 + 0.84 * k - 0.5);
+}
+
+/**
+ * The climate normal as a pale ghost sleeve from the normal low to the normal
+ * high, with the day's own low and high as a cool and a warm ring. Rings above
+ * the sleeve mean a warm day, below it a cold one.
+ */
+export class NormalBand {
+    /**
+     * @param {{tempMin: number|null, tempMax: number|null, normal: ClimatologyDayNormal}} day
+     * @param {{min: number, max: number}} scale
+     * @param {THREE.Object3D} parentMesh
+     * @param {number} radius
+     * @param {number} height
+     */
+    constructor(day, scale, parentMesh, radius, height) {
+        this.group = new THREE.Group();
+        const low = temperatureToY(day.normal.min, scale, height);
+        const high = temperatureToY(day.normal.max, scale, height);
+
+        const sleeve = new THREE.Mesh(
+            new THREE.CylinderGeometry(radius * 1.12, radius * 1.12, Math.max(0.04, high - low), 32, 1, true),
+            new THREE.MeshBasicMaterial({
+                color: 0xffffff,
+                transparent: true,
+                opacity: 0.38,
+                depthWrite: false,
+                side: THREE.DoubleSide
+            })
+        );
+        sleeve.position.y = (low + high) / 2;
+        this.group.add(sleeve);
+
+        /**
+         * @param {number} y
+         * @param {number} color
+         * @param {number} tube
+         * @param {number} opacity
+         */
+        const ring = (y, color, tube, opacity) => {
+            const mesh = new THREE.Mesh(
+                new THREE.TorusGeometry(radius * 1.13, tube, 6, 40),
+                new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })
+            );
+            mesh.rotation.x = Math.PI / 2;
+            mesh.position.y = y;
+            this.group.add(mesh);
+        };
+        ring(low, 0xffffff, 0.028, 0.85);
+        ring(high, 0xffffff, 0.028, 0.85);
+        if (day.tempMin != null) ring(temperatureToY(day.tempMin, scale, height), 0x6fc3ff, 0.035, 0.95);
+        if (day.tempMax != null) ring(temperatureToY(day.tempMax, scale, height), 0xff9a4d, 0.035, 0.95);
+
+        parentMesh.add(this.group);
+    }
+
+    /** @param {boolean} visible */
+    setVisible(visible) {
+        this.group.visible = visible;
+    }
+
+    dispose() {
+        this.group.removeFromParent();
+        for (const child of this.group.children) {
+            const mesh = /** @type {THREE.Mesh<THREE.BufferGeometry, THREE.Material>} */ (child);
+            mesh.geometry.dispose();
+            mesh.material.dispose();
+        }
+        this.group.clear();
+    }
+}

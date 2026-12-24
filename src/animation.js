@@ -430,7 +430,8 @@ export class AnimationController {
         if (ambienceEngine?.started) {
             const flash = weatherEffects.getLightningFlash?.() || 0;
             const dayFactor = astroData?.sunPosition ? astroData.sunPosition.y / 20 : 0;
-            ambienceEngine.update(delta, activeWeatherData?.current, dayFactor, flash);
+            const distanceKm = weatherEffects.getLightningDistanceKm?.();
+            ambienceEngine.update(delta, activeWeatherData?.current, dayFactor, flash, distanceKm);
         }
 
         // ── Timeline update (if in timeline mode) ──

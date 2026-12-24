@@ -152,6 +152,26 @@ export default defineConfig({
                 // layer is turned on, and then works offline.
                 globIgnores: ['**/native/**', '**/*.wasm', '**/satellites-*.js'],
                 runtimeCaching: [
+                    // First match wins, so the two specific rules lead.
+                    {
+                        // The nowcast is worthless stale: network first, and only
+                        // an hour-old copy to fall back on offline.
+                        urlPattern: /^https:\/\/api\.open-meteo\.com\/v1\/forecast\?.*minutely_15=/,
+                        handler: 'NetworkFirst',
+                        options: {
+                            cacheName: 'openmeteo-nowcast',
+                            expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 }
+                        }
+                    },
+                    {
+                        // 1991-2020 normals never change and are costly to fetch.
+                        urlPattern: /^https:\/\/archive-api\.open-meteo\.com\/v1\/archive\?.*start_date=1991-01-01/,
+                        handler: 'CacheFirst',
+                        options: {
+                            cacheName: 'openmeteo-normals',
+                            expiration: { maxEntries: 6, maxAgeSeconds: 60 * 60 * 24 * 180 }
+                        }
+                    },
                     {
                         urlPattern: /^https:\/\/api\.open-meteo\.com\/v1\/forecast/,
                         handler: 'StaleWhileRevalidate',

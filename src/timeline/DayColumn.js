@@ -9,6 +9,7 @@ import {
     AccuracyRing,
     CloudStrata,
     MiniParticleSystem,
+    NormalBand,
     PressureRing,
     TEMP_COLORS,
     TrendIndicator,
@@ -35,6 +36,7 @@ import { getHumidityHaze } from '../moisture-pressure.js';
  * @property {number} [z]
  * @property {number} [width] - Set by TimelineController's layout pass; currently unused by DayColumn itself.
  * @property {number} [index] - Set by TimelineController's layout pass; currently unused by DayColumn itself.
+ * @property {{min: number, max: number}|null} [tempScale] - Temperature → height scale shared by all columns.
  */
 
 export class DayColumn {
@@ -73,6 +75,8 @@ export class DayColumn {
         this.trendIndicator = null;
         /** @type {CloudStrata|null} */
         this.cloudStrata = null;
+        /** @type {NormalBand|null} */
+        this.normalBand = null;
         this.lodLevel = 'high';
         this.time = 0;
 
@@ -87,6 +91,7 @@ export class DayColumn {
         this.createTrendIndicator();
         this.createPressureRing();
         this.createCloudStrata();
+        this.createNormalBand();
         this.createLabel();
         if (this.data.type === 'historical' && this.data.accuracy) {
             this.createAccuracyRing();
@@ -370,6 +375,14 @@ ${LOG_DEPTH_FRAGMENT}
         this.cloudStrata = new CloudStrata(this.data.cloudLayers, this.mesh, this.options.radius, this.options.height);
     }
 
+    /** The 1991-2020 normal range as a ghost band, against this day's low and high. */
+    createNormalBand() {
+        const { normal, tempMin, tempMax } = this.data;
+        const { tempScale, radius, height } = this.options;
+        if (!this.mesh || !normal || !tempScale) return;
+        this.normalBand = new NormalBand({ tempMin, tempMax, normal }, tempScale, this.mesh, radius, height);
+    }
+
     /**
      * Update detail level based on camera distance
      * @param {number} distance - Distance from camera to column
@@ -423,6 +436,7 @@ ${LOG_DEPTH_FRAGMENT}
         this.trendIndicator?.setVisible(newLOD !== 'low');
         this.pressureRing?.setVisible(newLOD !== 'low');
         this.cloudStrata?.setVisible(newLOD !== 'low');
+        this.normalBand?.setVisible(newLOD !== 'low');
         if (this.windMesh) this.windMesh.visible = newLOD !== 'low';
         if (this.labelSprite) this.labelSprite.visible = newLOD !== 'low';
     }
@@ -677,6 +691,12 @@ ${LOG_DEPTH_FRAGMENT}
         if (this.cloudStrata) {
             this.cloudStrata.dispose();
             this.cloudStrata = null;
+        }
+
+        // Dispose the normal range band
+        if (this.normalBand) {
+            this.normalBand.dispose();
+            this.normalBand = null;
         }
 
         // Dispose aura

@@ -2,6 +2,7 @@
 import { getSeverity } from './weatherLighting.js';
 import { getPollenIntensity } from './air-quality.js';
 import { STANDARD_PRESSURE_HPA } from './moisture-pressure.js';
+import { getArrival, sampleInstability, sampleRates } from './net/nowcast.js';
 
 /**
  * Ensure weather data object has rainIntensity, snowIntensity, and fogIntensity
@@ -149,7 +150,105 @@ export function getWeatherAtTime(time, timeline) {
         rainIntensity: prevInt.rainIntensity + (nextInt.rainIntensity - prevInt.rainIntensity) * factor,
         snowIntensity: prevInt.snowIntensity + (nextInt.snowIntensity - prevInt.snowIntensity) * factor,
         fogIntensity: prevInt.fogIntensity + (nextInt.fogIntensity - prevInt.fogIntensity) * factor,
-        ...interpolateCloudFields(prevInt, nextInt, factor)
+        ...interpolateCloudFields(prevInt, nextInt, factor),
+        ...(prevInt.cape != null || nextInt.cape != null
+            ? { cape: lerp(prevInt.cape ?? nextInt.cape, nextInt.cape ?? prevInt.cape) }
+            : {})
+    };
+}
+
+/** @param {number} code a WMO code that says something is falling */
+function isPrecipitationCode(code) {
+    return (code >= 51 && code <= 67) || (code >= 71 && code <= 77) || (code >= 80 && code <= 86) || code >= 95;
+}
+
+/**
+ * Keep the WMO code honest about what the nowcast says is falling, so clouds,
+ * lighting and particles agree. Thunder codes are left alone.
+ * @param {number} code
+ * @param {number} rain mm/h
+ * @param {number} snow cm/h
+ * @returns {number}
+ */
+function reconcileCode(code, rain, snow) {
+    if (code >= 95) return code;
+    if (rain <= 0 && snow <= 0) return isPrecipitationCode(code) ? 3 : code;
+    // Open-Meteo's ratio: 7 cm of snow is 10 mm of water.
+    const snowing = (snow * 10) / 7 > rain;
+    const snowCode = (code >= 71 && code <= 77) || code === 85 || code === 86;
+    if (isPrecipitationCode(code) && snowCode === snowing) return code;
+    if (snowing) return snow < 1 ? 71 : snow < 4 ? 73 : 75;
+    return rain < 2.5 ? 61 : rain < 7.6 ? 63 : 65;
+}
+
+/**
+ * Replace a snapshot's precipitation with the minute-resolution nowcast where it
+ * covers `time`; outside its span the hourly values stand.
+ * @param {WeatherSnapshot} snapshot
+ * @param {Nowcast} nowcast
+ * @param {Date} time the instant `snapshot` describes
+ * @returns {WeatherSnapshot}
+ */
+export function applyNowcast(snapshot, nowcast, time) {
+    const rates = sampleRates(nowcast, time.getTime());
+    if (!rates) return snapshot;
+    const { lightningPotential, cape } = sampleInstability(nowcast, time.getTime());
+    return withPrecipitation(
+        {
+            ...snapshot,
+            ...(lightningPotential != null ? { lightningPotential } : {}),
+            ...(cape != null ? { cape } : {})
+        },
+        rates.rain,
+        rates.snow
+    );
+}
+
+/**
+ * @param {WeatherSnapshot} snapshot
+ * @param {number} rain mm/h
+ * @param {number} snow cm/h
+ * @returns {WeatherSnapshot}
+ */
+function withPrecipitation(snapshot, rain, snow) {
+    const before = snapshot.weatherCode ?? 0;
+    const weatherCode = reconcileCode(before, rain, snow);
+    return {
+        ...snapshot,
+        rain,
+        showers: 0,
+        snowfall: snow,
+        rainIntensity: Math.min(1, rain / 5),
+        snowIntensity: Math.min(1, snow / 3),
+        weatherCode,
+        ...(weatherCode !== before ? { severity: getSeverity(weatherCode) } : {})
+    };
+}
+
+/**
+ * Thicken the future zone ahead of an onset, so rain is seen coming before it
+ * reaches the present.
+ * @param {WeatherSnapshot} future
+ * @param {Nowcast} nowcast
+ * @param {Date} time the simulation time (not the future zone's)
+ * @returns {WeatherSnapshot}
+ */
+function withArrival(future, nowcast, time) {
+    const arrival = getArrival(nowcast, time.getTime());
+    if (!arrival) return future;
+    const rainIntensity = future.rainIntensity ?? 0;
+    const snowIntensity = future.snowIntensity ?? 0;
+    const rain = arrival.rain * arrival.strength;
+    const snow = arrival.snow * arrival.strength;
+    const thicker = Math.min(1, rain / 5) > rainIntensity || Math.min(1, snow / 3) > snowIntensity;
+    const base = thicker
+        ? withPrecipitation(future, Math.max(rain, future.rain ?? 0), Math.max(snow, future.snowfall ?? 0))
+        : future;
+    return {
+        ...base,
+        rainIntensity: Math.max(rainIntensity, Math.min(1, rain / 5)),
+        snowIntensity: Math.max(snowIntensity, Math.min(1, snow / 3)),
+        arrival: { strength: arrival.strength, kind: arrival.snow > arrival.rain ? 'snow' : 'rain' }
     };
 }
 
@@ -233,13 +332,29 @@ export function getActiveWeatherData(simulationTime, weatherData) {
 
     if (!simWeather) return null;
 
-    const simPast = weatherData.timeline
-        ? getWeatherAtTime(new Date(simulationTime.getTime() - 3 * 3600 * 1000), weatherData.timeline)
+    const pastTime = new Date(simulationTime.getTime() - 3 * 3600 * 1000);
+    const forecastTime = new Date(simulationTime.getTime() + 3 * 3600 * 1000);
+
+    let simPast = weatherData.timeline
+        ? getWeatherAtTime(pastTime, weatherData.timeline)
         : weatherData.past || simWeather;
 
-    const simForecast = weatherData.timeline
-        ? getWeatherAtTime(new Date(simulationTime.getTime() + 3 * 3600 * 1000), weatherData.timeline)
+    let simForecast = weatherData.timeline
+        ? getWeatherAtTime(forecastTime, weatherData.timeline)
         : weatherData.forecast || simWeather;
+
+    const { nowcast } = weatherData;
+    if (nowcast) {
+        simWeather = applyNowcast(simWeather, nowcast, simulationTime);
+        if (simPast) simPast = applyNowcast(simPast, nowcast, pastTime);
+        if (simForecast) {
+            simForecast = withArrival(
+                applyNowcast(/** @type {WeatherSnapshot} */ (ensureIntensities(simForecast)), nowcast, forecastTime),
+                nowcast,
+                simulationTime
+            );
+        }
+    }
 
     // simWeather is guaranteed non-null past the `if (!simWeather) return null;` above,
     // and ensureIntensities() only returns null for a null/undefined input.

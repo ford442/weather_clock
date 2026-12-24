@@ -12,7 +12,9 @@ import {
     windFilterFrequencyForSpeed,
     birdBedGainForSunAltitude,
     cricketBedGainForSunAltitude,
-    thunderPeakGainForIntensity
+    thunderPeakGainForIntensity,
+    thunderDelaySeconds,
+    thunderToneForDistance
 } from './gain-curves.js';
 
 const NOISE_BUFFER_SECONDS = 4;
@@ -259,22 +261,25 @@ export class AmbienceEngine {
         };
     }
 
-    /** @param {number} intensity */
-    _triggerThunder(intensity) {
+    /**
+     * @param {number} intensity
+     * @param {number} distanceKm notional distance of the strike
+     */
+    _triggerThunder(intensity, distanceKm) {
         // Only ever called from update() after a `!this.ctx` early return.
         const ctx = /** @type {AudioContext} */ (this.ctx);
-        const distance = 0.5 + Math.random() * 2.5; // seconds of flash→rumble gap
-        const startAt = ctx.currentTime + distance;
+        const startAt = ctx.currentTime + thunderDelaySeconds(distanceKm);
+        const tone = thunderToneForDistance(distanceKm);
 
         const source = ctx.createBufferSource();
         source.buffer = this.thunderNoiseBuffer ?? null;
 
         const lowpass = ctx.createBiquadFilter();
         lowpass.type = 'lowpass';
-        lowpass.frequency.value = 180 + Math.random() * 120;
+        lowpass.frequency.value = tone.cutoffHz * (0.85 + Math.random() * 0.3);
 
         const gain = ctx.createGain();
-        const peak = thunderPeakGainForIntensity(intensity);
+        const peak = thunderPeakGainForIntensity(intensity) * tone.gain;
         gain.gain.setValueAtTime(0, startAt);
         gain.gain.linearRampToValueAtTime(peak, startAt + 0.3);
         gain.gain.exponentialRampToValueAtTime(0.001, startAt + 2.2);
@@ -292,8 +297,9 @@ export class AmbienceEngine {
      * @param {WeatherSnapshot|null|undefined} weather - current interpolated weather snapshot (rainIntensity, windSpeed)
      * @param {number} sunElevationNorm - sun height roughly in -1 (deep night) .. 1 (noon)
      * @param {number} lightningFlash - current flash intensity (0 when idle)
+     * @param {number} [lightningDistanceKm] - notional distance of that flash
      */
-    update(delta, weather, sunElevationNorm, lightningFlash = 0) {
+    update(delta, weather, sunElevationNorm, lightningFlash = 0, lightningDistanceKm = 1.5) {
         if (!this.started || !this.ctx) return;
         const ctx = this.ctx;
         const t = ctx.currentTime;
@@ -329,7 +335,7 @@ export class AmbienceEngine {
 
         // Rising edge of a lightning flash → schedule a distant rumble.
         if (effectiveFlash > 0.05 && this._lastFlash <= 0.05 && t > this._nextThunderAt) {
-            this._triggerThunder(effectiveFlash);
+            this._triggerThunder(effectiveFlash, lightningDistanceKm);
             this._nextThunderAt = t + 1.5;
         }
         this._lastFlash = effectiveFlash;

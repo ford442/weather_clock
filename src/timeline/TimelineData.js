@@ -4,13 +4,15 @@
  * Handles:
  * - Historical data (past 10 days) from Open-Meteo Archive API
  * - Forecast data (next 10 days) from Open-Meteo Forecast API
- * - Climatology normals (30-year 1991-2020) for anomaly calculations
+ * - Climate normals (30-year 1991-2020, `net/climateNormals.js`) for anomalies
  * - Caching with 1-hour TTL
  * - Accuracy metrics (MAE, RMSE, Skill Score)
  */
 
 import SunCalc from 'suncalc';
-import { fetchJSON, forecastUrl, archiveUrl, climateUrl, previousRunsUrl } from '../net/openMeteoClient.js';
+import { fetchJSON, forecastUrl, archiveUrl, previousRunsUrl } from '../net/openMeteoClient.js';
+import { calendarDayIndex, createNormalsCache, loadClimateNormals } from '../net/climateNormals.js';
+import { AnomalyCalculator } from './AnomalyCalculator.js';
 import { TTLCache } from '../net/weatherCache.js';
 import { calculateAccuracyMetrics, ACCURACY_CACHE_TTL_MS } from '../accuracy.js';
 import { meanCloudLayers } from '../sky/cloud-layers.js';
@@ -51,7 +53,11 @@ export class TimelineData {
         this._cacheStore = new TTLCache({ defaultTtlMs: CACHE_TTL });
         this.cache = this._cacheStore.memory;
         /** @type {Climatology|null} */
-        this.climatologyCache = null; // Cache climatology separately (rarely changes)
+        this._calculatorFor = null;
+        /** @type {AnomalyCalculator|null} */
+        this._calculator = null;
+        /** Normals outlive the tab: months in localStorage, per location. */
+        this._normalsStore = createNormalsCache();
     }
 
     /**
@@ -182,56 +188,17 @@ export class TimelineData {
     }
 
     /**
-     * Fetch 30-year climatology normals (1991-2020) from Open-Meteo Climate API
-     * Uses ERA5 reanalysis data for consistent long-term averages
+     * 30-year (1991-2020) daily normals for a place, or a latitude estimate
+     * (`isFallback`) when they cannot be had. The estimate still colours the
+     * columns but is never drawn as a normal range.
      *
      * @param {number} lat - Latitude
      * @param {number} lon - Longitude
-     * @returns {Promise<Climatology>} Processed climatology data by day-of-year
+     * @returns {Promise<Climatology>} Normals by calendar day, 1..366
      */
     async fetchClimatology(lat, lon) {
-        // Climatology rarely changes - use instance cache
-        if (this.climatologyCache) {
-            return this.climatologyCache;
-        }
-
-        const cacheKey = this.getCacheKey(lat, lon, 'climatology');
-        const cached = this.getFromCache(cacheKey);
-
-        if (cached) {
-            this.climatologyCache = cached.data;
-            return cached.data;
-        }
-
-        // Open-Meteo climate API endpoint for 30-year normals
-        // Using ERA5-Land for high-resolution temperature data
-        const url = climateUrl(lat, lon, {
-            models: 'era5_land',
-            start_date: '1991-01-01',
-            end_date: '2020-12-31',
-            daily: 'temperature_2m_mean,temperature_2m_max,temperature_2m_min',
-            timezone: 'auto'
-        });
-
-        try {
-            const data = await fetchJSON(url);
-            const processed = this.processClimatologyData(data);
-
-            this.climatologyCache = processed;
-            this.setCache(cacheKey, processed);
-
-            return processed;
-        } catch (error) {
-            console.error('Climatology fetch failed:', error);
-
-            const stale = this.getFromCache(cacheKey, true);
-            if (stale) {
-                this.climatologyCache = stale.data;
-                return stale.data;
-            }
-
-            return this.generateFallbackClimatology(lat, lon);
-        }
+        const normals = await loadClimateNormals(fetchJSON, lat, lon, this._normalsStore);
+        return normals ?? this.generateFallbackClimatology(lat, lon);
     }
 
     /**
@@ -270,62 +237,6 @@ export class TimelineData {
         }
 
         return { daily: dailyData, isFallback: true };
-    }
-
-    /**
-     * Process raw climatology API response into day-of-year lookup
-     *
-     * @param {OpenMeteoTimelineResponse} rawData - Raw API response
-     * @returns {Climatology} Processed climatology with daily means and std devs
-     */
-    processClimatologyData(rawData) {
-        if (!rawData.daily || !rawData.daily.time) {
-            return this.generateFallbackClimatology(0, 0);
-        }
-
-        const { time, temperature_2m_mean, temperature_2m_max, temperature_2m_min } = rawData.daily;
-
-        // Group by day of year across all 30 years
-        /** @type {Record<number, {means: number[], maxes: number[], mins: number[]}>} */
-        const dayOfYearData = {};
-
-        for (let i = 0; i < time.length; i++) {
-            const date = new Date(time[i]);
-            const doy = this.getDayOfYear(date);
-
-            if (!dayOfYearData[doy]) {
-                dayOfYearData[doy] = { means: [], maxes: [], mins: [] };
-            }
-
-            const meanV = temperature_2m_mean?.[i];
-            const maxV = temperature_2m_max?.[i];
-            const minV = temperature_2m_min?.[i];
-            if (meanV != null) dayOfYearData[doy].means.push(meanV);
-            if (maxV != null) dayOfYearData[doy].maxes.push(maxV);
-            if (minV != null) dayOfYearData[doy].mins.push(minV);
-        }
-
-        // Calculate statistics for each day of year
-        /** @type {Record<number, ClimatologyDayNormal>} */
-        const dailyStats = {};
-
-        for (let doy = 1; doy <= 366; doy++) {
-            const data = dayOfYearData[doy];
-
-            if (data && data.means.length > 0) {
-                dailyStats[doy] = {
-                    mean: this.calculateMean(data.means),
-                    max: this.calculateMean(data.maxes),
-                    min: this.calculateMean(data.mins),
-                    stdDev: this.calculateStdDev(data.means)
-                };
-            } else {
-                // Interpolate missing days
-                dailyStats[doy] = this.interpolateClimatology(dailyStats, doy);
-            }
-        }
-
-        return { daily: dailyStats, isFallback: false };
     }
 
     /**
@@ -393,7 +304,6 @@ export class TimelineData {
         // Callers (mergeTimelineData) only pass responses whose daily.time exists.
         const daily = /** @type {OpenMeteoTimelineDaily} */ (rawData.daily);
         const dateStr = daily.time[index];
-        const date = new Date(dateStr);
 
         const tempMax = daily.temperature_2m_max?.[index] ?? null;
         const tempMin = daily.temperature_2m_min?.[index] ?? null;
@@ -402,18 +312,18 @@ export class TimelineData {
 
         const weatherCode = daily.weather_code?.[index] ?? 0;
 
-        // Calculate anomaly and z-score
+        // Anomaly and z-score against the normal for this calendar day.
         let tempAnomaly = 0;
         let zScore = 0;
+        const slot = calendarDayIndex(dateStr);
+        const normal = climatology?.daily?.[slot + 1] ?? null;
 
-        if (tempAvg != null && climatology?.daily) {
-            const doy = this.getDayOfYear(date);
-            const normal = climatology.daily[doy];
-
-            if (normal) {
-                tempAnomaly = tempAvg - normal.mean;
-                zScore = normal.stdDev > 0 ? tempAnomaly / normal.stdDev : 0;
-            }
+        if (tempAvg != null && normal) {
+            const calculator = this.anomalyCalculator(climatology);
+            // Noon in a leap year: the calculator's day-of-year is then this slot.
+            const calendarDate = new Date(2000, 0, slot + 1, 12);
+            tempAnomaly = calculator.calculateAnomaly(calendarDate, tempAvg);
+            zScore = normal.stdDev > 0 ? calculator.calculateZScore(calendarDate, tempAvg) : 0;
         }
 
         // Extract hourly data for this day
@@ -434,6 +344,7 @@ export class TimelineData {
             tempAvg,
             tempAnomaly,
             zScore,
+            normal: climatology?.isFallback ? null : normal,
             weatherCode,
             condition: this.simplifyWeatherCondition(weatherCode),
             hourly,
@@ -443,6 +354,19 @@ export class TimelineData {
             cloudLayers: meanCloudLayers(hourly)
             // Prediction and accuracy may be added by enrichWithAccuracy() when real archived forecast data is available
         };
+    }
+
+    /**
+     * The calculator for one climatology, built once.
+     * @param {Climatology} climatology
+     * @returns {AnomalyCalculator}
+     */
+    anomalyCalculator(climatology) {
+        if (this._calculatorFor !== climatology) {
+            this._calculatorFor = climatology;
+            this._calculator = new AnomalyCalculator(Array.from({ length: 366 }, (_, i) => climatology.daily[i + 1]));
+        }
+        return /** @type {AnomalyCalculator} */ (this._calculator);
     }
 
     /**
@@ -592,19 +516,6 @@ export class TimelineData {
     // ==================== Helper Methods ====================
 
     /**
-     * Get day of year (1-366)
-     *
-     * @param {Date} date - Date object
-     * @returns {number} Day of year
-     */
-    getDayOfYear(date) {
-        const start = new Date(date.getFullYear(), 0, 0);
-        const diff = date.getTime() - start.getTime();
-        const oneDay = 1000 * 60 * 60 * 24;
-        return Math.floor(diff / oneDay);
-    }
-
-    /**
      * Calculate mean of array
      *
      * @param {number[]} arr - Array of numbers
@@ -613,51 +524,6 @@ export class TimelineData {
     calculateMean(arr) {
         if (!arr || arr.length === 0) return 0;
         return arr.reduce((a, b) => a + b, 0) / arr.length;
-    }
-
-    /**
-     * Calculate standard deviation
-     *
-     * @param {number[]} arr - Array of numbers
-     * @returns {number} Standard deviation
-     */
-    calculateStdDev(arr) {
-        if (!arr || arr.length < 2) return 0;
-        const mean = this.calculateMean(arr);
-        const variance = arr.reduce((sum, val) => sum + Math.pow(val - mean, 2), 0) / (arr.length - 1);
-        return Math.sqrt(variance);
-    }
-
-    /**
-     * Interpolate missing climatology data
-     *
-     * @param {Record<number, ClimatologyDayNormal>} dailyStats - Existing daily statistics
-     * @param {number} doy - Day of year to interpolate
-     * @returns {ClimatologyDayNormal} Interpolated stats
-     */
-    interpolateClimatology(dailyStats, doy) {
-        // Find nearest valid days
-        let prev = doy - 1;
-        let next = doy + 1;
-
-        while (prev >= 1 && !dailyStats[prev]) prev--;
-        while (next <= 366 && !dailyStats[next]) next++;
-
-        const prevStats = dailyStats[prev];
-        const nextStats = dailyStats[next];
-
-        if (!prevStats) return nextStats || { mean: 15, max: 20, min: 10, stdDev: 3 };
-        if (!nextStats) return prevStats;
-
-        // Linear interpolation
-        const t = (doy - prev) / (next - prev);
-
-        return {
-            mean: prevStats.mean + t * (nextStats.mean - prevStats.mean),
-            max: prevStats.max + t * (nextStats.max - prevStats.max),
-            min: prevStats.min + t * (nextStats.min - prevStats.min),
-            stdDev: prevStats.stdDev + t * (nextStats.stdDev - prevStats.stdDev)
-        };
     }
 
     /**
@@ -839,7 +705,7 @@ export class TimelineData {
      */
     clearCache() {
         this._cacheStore.clear();
-        this.climatologyCache = null;
+        this._normalsStore.clear();
     }
 }
 
