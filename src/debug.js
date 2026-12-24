@@ -8,6 +8,7 @@ import { toggleDrawer, validateDomBindings, verifyZIndexStack } from './ui/chrom
 import { getRendererInfo } from './webgpu/RendererFactory.js';
 import { describeSkyBodies } from './sky/skyBodies.js';
 import { getEphemerisClient } from './sky/ephemeris-client.js';
+import { getArrival, sampleRates } from './net/nowcast.js';
 
 /**
  * Generate debug weather timeline
@@ -150,6 +151,18 @@ export function setupDebugAPI(state, services, scene3d) {
         ambientLight,
         getSimulationTime: () => state.simulationTime,
         getWeatherData: () => state.weatherData,
+        /** Nowcast coverage, the rate right now, and any precipitation on its way. */
+        getNowcastState: () => {
+            const nowcast = state.weatherData?.nowcast;
+            if (!nowcast) return null;
+            const t = state.simulationTime.getTime();
+            return {
+                from: new Date(nowcast.pieces[0].start),
+                to: new Date(nowcast.pieces[nowcast.pieces.length - 1].end),
+                now: sampleRates(nowcast, t),
+                arrival: getArrival(nowcast, t)
+            };
+        },
         getLocation: () => ({
             latitude: weatherService.latitude,
             longitude: weatherService.longitude,

@@ -161,6 +161,28 @@ interface WeatherSnapshot {
     /** Wind at 250 hPa (~10 km, the jet level where cirrus lives). */
     windSpeed250?: number;
     windDirection250?: number;
+    /** Convective available potential energy, J/kg. */
+    cape?: number;
+    /** Open-Meteo `lightning_potential`, J/kg; only from the nowcast, and only some models carry it. */
+    lightningPotential?: number;
+    /** Set on the future snapshot while precipitation is on its way (see `net/nowcast.js#getArrival`). */
+    arrival?: { strength: number; kind: 'rain' | 'snow' };
+}
+
+/** A span of constant precipitation rate in the nowcast; epoch ms, `rain` mm/h, `snow` cm/h. */
+interface NowcastPiece {
+    start: number;
+    end: number;
+    rain: number;
+    snow: number;
+}
+
+/** Minute-resolution precipitation and lightning inputs for one place (`net/nowcast.js`). */
+interface Nowcast {
+    latitude: number;
+    longitude: number;
+    pieces: NowcastPiece[];
+    instants: Array<{ time: number; lightningPotential: number | null; cape: number | null }>;
 }
 
 /** Fraction of the sky (0..1) each Open-Meteo cloud layer covers; see `sky/cloud-layers.js`. */
@@ -247,6 +269,8 @@ interface WeatherData {
     /** Populated by fetchRegionalWeather() when the Nearby tab is opened. */
     regional: Array<{ name: string; temp: number }> | null;
     accuracy: ClockForecastAccuracy | null;
+    /** Attached by app/weather-flow.js once `minutely_15` resolves. */
+    nowcast?: Nowcast | null;
     /** Attached by main.js after the Air Quality API resolves. */
     airQuality?: {
         usAqi?: number | null;
@@ -309,6 +333,8 @@ interface TimelineDayData {
     tempAvg: number | null;
     tempAnomaly: number;
     zScore: number;
+    /** 1991-2020 normal for this calendar day; null when only an estimate is to be had. */
+    normal?: ClimatologyDayNormal | null;
     weatherCode: number;
     condition: 'clear' | 'cloudy' | 'rain' | 'snow' | 'storm';
     hourly: TimelineHourlyPoint[];

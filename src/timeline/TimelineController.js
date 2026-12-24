@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 import { DayColumn } from './DayColumn.js';
 import { TimelineData } from './TimelineData.js';
+import { temperatureScale } from './day-column-visuals.js';
 
 const TIMELINE_CONFIG = {
     columnSpacing: 2.5, // Space between day columns
@@ -110,6 +111,7 @@ export class TimelineController {
         if (!group) return;
         const totalWidth = (days.length - 1) * TIMELINE_CONFIG.columnSpacing;
         const startX = -totalWidth / 2;
+        const tempScale = temperatureScale(days);
 
         days.forEach((dayData, index) => {
             const x = startX + index * TIMELINE_CONFIG.columnSpacing;
@@ -127,7 +129,8 @@ export class TimelineController {
                 x,
                 z: 0,
                 width: TIMELINE_CONFIG.columnWidth,
-                index
+                index,
+                tempScale
             });
 
             dayColumn.create(group);

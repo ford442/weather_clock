@@ -47,3 +47,25 @@ export function cricketBedGainForSunAltitude(sunElevationNorm) {
 export function thunderPeakGainForIntensity(intensity) {
     return 0.4 + 0.5 * clamp01(intensity);
 }
+
+/** Seconds sound takes to cover a kilometre at ~15 °C. */
+export const THUNDER_SECONDS_PER_KM = 2.94;
+
+/**
+ * Flash-to-rumble gap for a strike.
+ * @param {number} distanceKm
+ * @returns {number} seconds
+ */
+export function thunderDelaySeconds(distanceKm) {
+    return Math.max(0, distanceKm) * THUNDER_SECONDS_PER_KM;
+}
+
+/**
+ * Far thunder is quieter and duller: air takes the highs first.
+ * @param {number} distanceKm
+ * @returns {{gain: number, cutoffHz: number}} gain multiplier and lowpass cutoff
+ */
+export function thunderToneForDistance(distanceKm) {
+    const far = clamp01(distanceKm / 5);
+    return { gain: 1 - 0.55 * far, cutoffHz: 340 - 220 * far };
+}
