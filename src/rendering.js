@@ -241,16 +241,17 @@ export async function setupRendering() {
 
 /**
  * Coordinate renderer loss with the central animation loop.
- * Three.js rebuilds WebGL resources before our restore listener runs; the
- * resize calls below then recreate post-processing targets at the active DPR.
- */
-/**
- * @param {Pick<Scene3D, 'renderer'|'pipeline'> & {isWebGPU: boolean}} scene3d
+ *
+ * Three.js re-creates its own GL objects before our restore listener runs, but
+ * not what was drawn into them or queried from them: the atmosphere LUTs and
+ * the frame timer's queries are rebuilt here, before the loop resumes.
+ *
+ * @param {Pick<Scene3D, 'renderer'|'pipeline'> & Partial<Pick<Scene3D, 'atmosphere'|'gpuTimer'>> & {isWebGPU: boolean}} scene3d
  * @param {import('./animation.js').AnimationController} animationController
  * @param {{showToast?: (message: string, type?: 'error'|'info'|'success'|'warning', durationMs?: number) => void}} [options]
  */
 export function setupRendererRecovery(scene3d, animationController, { showToast = () => {} } = {}) {
-    const { renderer, pipeline, isWebGPU } = scene3d;
+    const { renderer, pipeline, atmosphere, gpuTimer, isWebGPU } = scene3d;
     let disposed = false;
     let contextLost = false;
 
@@ -278,6 +279,8 @@ export function setupRendererRecovery(scene3d, animationController, { showToast 
             /** @type {{resetState?: () => void}} */ (renderer).resetState?.();
             renderer.setSize(window.innerWidth, window.innerHeight);
             pipeline.setSize(window.innerWidth, window.innerHeight);
+            gpuTimer?.handleContextRestored();
+            atmosphere?.handleContextRestored();
             contextLost = false;
             animationController.resume('graphics-context');
             console.info('[Rendering] WebGL context restored.');

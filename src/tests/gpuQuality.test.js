@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GPU_QUALITY_CONFIG, GpuQualityGovernor, QUALITY_LADDER, rungForTier } from '../app/gpu-quality.js';
 import { GPU_FRAME_TIMER_CONFIG, GpuFrameTimer, quantile } from '../webgpu/GpuFrameTimer.js';
 import { resolveContextPolicy } from '../webgpu/RendererFactory.js';
@@ -65,7 +65,65 @@ describe('GpuQualityGovernor', () => {
     });
 });
 
+/**
+ * A WebGL 2 context with timer queries. `restore()` behaves like a context
+ * loss + restore: queries made before it are invalid and report null forever.
+ */
+function fakeTimerGl() {
+    let generation = 0;
+    class FakeGl {
+        constructor() {
+            this.QUERY_RESULT_AVAILABLE = 1;
+            this.QUERY_RESULT = 2;
+            this.getExtension = vi.fn(() => ({ TIME_ELAPSED_EXT: 3, GPU_DISJOINT_EXT: 4 }));
+            this.deleteQuery = vi.fn();
+        }
+        createQuery() {
+            return { generation };
+        }
+        beginQuery() {}
+        endQuery() {}
+        getParameter() {
+            return false;
+        }
+        getQueryParameter(query, name) {
+            if (query.generation !== generation) return null;
+            return name === this.QUERY_RESULT_AVAILABLE ? true : 5e6;
+        }
+        restore() {
+            generation++;
+        }
+    }
+    vi.stubGlobal('WebGL2RenderingContext', FakeGl);
+    return new FakeGl();
+}
+
 describe('GpuFrameTimer', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('keeps measuring after a restored WebGL context', () => {
+        const gl = fakeTimerGl();
+        const timer = new GpuFrameTimer({ getContext: () => gl }, false);
+        const frame = () => {
+            timer.begin();
+            timer.end();
+        };
+        frame();
+        frame(); // one result read, one query still in flight when the context goes
+        gl.restore();
+
+        timer.handleContextRestored();
+
+        expect(gl.getExtension).toHaveBeenCalledTimes(2);
+        expect(gl.deleteQuery).toHaveBeenCalledTimes(1); // never the stale one
+        expect(timer.getStats()).toMatchObject({ supported: true, samples: 0 });
+        frame();
+        frame();
+        expect(timer.getStats()).toMatchObject({ samples: 1, medianMs: 5 });
+    });
+
     it('reports unsupported without a timer extension or timestamp feature', () => {
         expect(new GpuFrameTimer({ getContext: () => null }, false).supported).toBe(false);
         expect(new GpuFrameTimer({ backend: { trackTimestamp: false } }, true).supported).toBe(false);

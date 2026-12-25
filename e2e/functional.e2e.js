@@ -531,3 +531,63 @@ test.describe('shared moment', () => {
         await second.close();
     });
 });
+
+test.describe('graphics context loss', () => {
+    test.beforeEach(async ({ page }) => {
+        await mockExternalAPIs(page);
+    });
+
+    /** Mean luminance (0..255) of the page as drawn. */
+    async function brightness(page) {
+        const png = (await page.screenshot()).toString('base64');
+        return page.evaluate(async (data) => {
+            const blob = await (await fetch(`data:image/png;base64,${data}`)).blob();
+            const bitmap = await createImageBitmap(blob);
+            const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+            context.drawImage(bitmap, 0, 0);
+            const { data: rgba } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+            let sum = 0;
+            for (let i = 0; i < rgba.length; i += 4) sum += (rgba[i] + rgba[i + 1] + rgba[i + 2]) / 3;
+            return sum / (rgba.length / 4);
+        }, png);
+    }
+
+    test('suspends the loop, then restores the LUT sky before resuming', async ({ page }) => {
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        await launchApp(page, { query: 'forceWebGL=1' });
+        // 17:00 UTC is midday in New York, so a blank sky is unmistakable.
+        await page.evaluate(() => {
+            window.setDebugTime(17);
+            window.setDebugWeather(0);
+            return window.aetherDebug.setAtmosphereTier('high');
+        });
+        await page.waitForFunction(() => window.aetherDebug.getAtmosphereState().lut?.skyViewRuns > 0);
+        await page.waitForTimeout(6000);
+        const read = () =>
+            page.evaluate(() => ({
+                time: window.aetherDebug.getSimulationTime().getTime(),
+                lut: window.aetherDebug.getAtmosphereState().lut
+            }));
+        const litBefore = await brightness(page);
+
+        await page.evaluate(() => {
+            const gl = document.querySelector('#canvas-container canvas').getContext('webgl2');
+            window.__loseContext = gl.getExtension('WEBGL_lose_context');
+            window.__loseContext.loseContext();
+        });
+        await page.waitForTimeout(500);
+        const lost = await read();
+        await page.waitForTimeout(1000);
+        expect((await read()).time).toBe(lost.time);
+
+        await page.evaluate(() => window.__loseContext.restoreContext());
+        await expect.poll(async () => (await read()).time).toBeGreaterThan(lost.time);
+        const restored = await read();
+        expect(restored.lut.transmittanceRuns).toBeGreaterThan(lost.lut.transmittanceRuns);
+        expect(restored.lut.skyViewRuns).toBeGreaterThan(lost.lut.skyViewRuns);
+        await page.waitForTimeout(3000);
+        expect(await brightness(page)).toBeGreaterThan(litBefore * 0.8);
+        expect(errors).toEqual([]);
+    });
+});

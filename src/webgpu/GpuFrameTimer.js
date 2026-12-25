@@ -238,6 +238,23 @@ export class GpuFrameTimer {
         this._scopeListeners.get(scope)?.(ms);
     }
 
+    /**
+     * The WebGL context was rebuilt, so its queries and extension object are
+     * invalid. A stale query never reports a result and would block the queue
+     * behind it, so drop them (without deleting) and ask for the extension again.
+     */
+    handleContextRestored() {
+        if (!this._gl) return;
+        this._pending = [];
+        this._active = null;
+        this._activeScope = null;
+        this._scopeFrame = false;
+        this._scopeSamples.clear();
+        this._ext = this._gl.getExtension('EXT_disjoint_timer_query_webgl2');
+        this.source = this._ext ? 'timer-query' : null;
+        this.reset();
+    }
+
     /** Forget the window (after a quality change, the old numbers no longer apply). */
     reset() {
         this.samples = [];
