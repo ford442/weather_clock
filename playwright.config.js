@@ -7,6 +7,9 @@ import { defineConfig } from '@playwright/test';
  */
 const chromiumPath = process.env.PLAYWRIGHT_CHROMIUM_PATH || undefined;
 
+/** Specs that need a WebGPU adapter; every other spec runs on the WebGL project. */
+const WEBGPU_SPECS = /(parity|device-loss)\.e2e\.js/;
+
 /**
  * Playwright Test configuration for visual regression + functional e2e.
  *
@@ -47,13 +50,13 @@ export default defineConfig({
 
     projects: [
         // WebGL baselines (headless shell + SwiftShader GL). Unchanged since the Python suite.
-        { name: 'chromium', testIgnore: /parity\.e2e\.js/, use: { browserName: 'chromium' } },
+        { name: 'chromium', testIgnore: WEBGPU_SPECS, use: { browserName: 'chromium' } },
         // WebGPU: full Chromium (the headless shell cannot back a WebGPU canvas)
         // on SwiftShader's Vulkan ICD, which exposes a WebGPU adapter. Runs the
-        // backend-parity specs only.
+        // backend-parity and device-loss specs only.
         {
             name: 'webgpu',
-            testMatch: /parity\.e2e\.js/,
+            testMatch: WEBGPU_SPECS,
             use: {
                 browserName: 'chromium',
                 channel: 'chromium',

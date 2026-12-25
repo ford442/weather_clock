@@ -573,6 +573,12 @@ export class AtmosphereLUT {
         if (moved || changed || this._viewIlluminance.x < 0) this._viewDirty = true;
     }
 
+    /** Mark every LUT stale although the inputs did not change (their textures were lost). */
+    invalidate() {
+        this._baseDirty = true;
+        this._viewDirty = true;
+    }
+
     /**
      * Run whichever passes are dirty. Cheap no-op when nothing changed.
      * @returns {{transmittance: boolean, multiScatter: boolean, skyView: boolean}}

@@ -46,7 +46,7 @@ import {
     isWebGPUSupported,
     listFailedParticleLimits
 } from '../webgpu/WebGPUCapabilities.js';
-import { createRenderer, DEFAULT_OPTIONS, getRendererInfo } from '../webgpu/RendererFactory.js';
+import { createRenderer, DEFAULT_OPTIONS, getRendererInfo, requestWebGLFallback } from '../webgpu/RendererFactory.js';
 
 function limits(overrides = {}) {
     return { ...GPU_PARTICLE_REQUIRED_LIMITS, ...overrides };
@@ -161,6 +161,29 @@ describe('RendererFactory context flags', () => {
         expect(constructors[0].failIfMajorPerformanceCaveat).toBe(false);
         expect(result.softwareRenderer).toBe(false);
     });
+    it('pins only the next boot to WebGL after a device-loss fallback request', async () => {
+        const store = new Map();
+        const requestAdapter = vi.fn().mockResolvedValue(null);
+        const reload = vi.fn();
+        vi.spyOn(console, 'log').mockImplementation(() => {});
+        vi.stubGlobal('window', { innerWidth: 800, innerHeight: 600, location: { search: '', reload } });
+        vi.stubGlobal('navigator', { gpu: { requestAdapter } });
+        vi.stubGlobal('sessionStorage', {
+            getItem: (key) => store.get(key) ?? null,
+            setItem: (key, value) => store.set(key, value),
+            removeItem: (key) => store.delete(key)
+        });
+
+        requestWebGLFallback();
+        expect(reload).toHaveBeenCalledOnce();
+
+        expect((await createRenderer(null)).isWebGPU).toBe(false);
+        expect(requestAdapter).not.toHaveBeenCalled();
+
+        await createRenderer(null);
+        expect(requestAdapter).toHaveBeenCalled();
+    });
+
     function stubBrowser({ hardwareContext, canvases = [] }) {
         const loseContext = vi.fn();
         vi.stubGlobal('window', { innerWidth: 800, innerHeight: 600, location: { search: '' } });

@@ -333,6 +333,29 @@ describe('Atmosphere quality tiers', () => {
         controller.dispose();
     });
 
+    it('redraws every LUT after a restored context, even from the low tier', async () => {
+        const renderer = mockWebGLRenderer();
+        const controller = new AtmosphereController(makeSky(), renderer);
+        await controller.setQuality('medium');
+        controller.update({ sunPosition: { x: 0, y: 10, z: 50 } });
+        const runs = renderer.renderCalls;
+        controller.update({ sunPosition: { x: 0, y: 10, z: 50 } });
+        expect(renderer.renderCalls).toBe(runs); // unchanged inputs: the blank textures would stay
+
+        controller.handleContextRestored();
+        expect(renderer.renderCalls).toBe(runs + 3);
+
+        await controller.setQuality('low');
+        controller.handleContextRestored();
+        expect(renderer.renderCalls).toBe(runs + 6);
+        controller.dispose();
+
+        // Nothing built yet: nothing to redraw.
+        const idle = mockWebGLRenderer();
+        new AtmosphereController(makeSky(), idle).handleContextRestored();
+        expect(idle.renderCalls).toBe(0);
+    });
+
     it('switches to the moon as the scattering source deep into the night', async () => {
         const controller = new AtmosphereController(makeSky(), mockWebGLRenderer());
         await controller.setQuality('medium');

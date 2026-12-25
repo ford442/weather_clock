@@ -147,6 +147,16 @@ export class AtmosphereController {
     }
 
     /**
+     * A restored WebGL context comes back with blank LUT textures while the
+     * inputs look unchanged, so redraw them now. Also covers a LUT built
+     * earlier and idle on the low tier.
+     */
+    handleContextRestored() {
+        this.lut?.invalidate();
+        this.lut?.update();
+    }
+
+    /**
      * Sun/moon transmission from the LUT for a body at an altitude, or null on
      * the analytic tier (callers then use Kasten–Young).
      * @param {number} altitudeRad
