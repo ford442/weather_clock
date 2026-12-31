@@ -41,7 +41,7 @@ jobs:
             - name: Build project
               run: npm run build
 
-            - name: Check application bundle size
+            - name: Check bundle sizes and PWA precache budget
               run: npm run check:bundle-size
 
     visual-regression-test:

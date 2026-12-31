@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 import { fileURLToPath } from 'node:url';
+import { OPTIONAL_DIR, chunkFileNames, workerOutput } from './scripts/pwa-assets.mjs';
 
 const normalizeId = (id) => id.replaceAll('\\', '/');
 
@@ -100,7 +101,10 @@ export default defineConfig({
     // The ephemeris worker is a module worker; ES output lets it code-split
     // and keeps `import.meta.url` working inside it.
     worker: {
-        format: 'es'
+        format: 'es',
+        rollupOptions: {
+            output: workerOutput
+        }
     },
     server: {
         // Bind IPv4 as well as IPv6 so Cursor Cloud port forwarding (127.0.0.1)
@@ -147,10 +151,10 @@ export default defineConfig({
             workbox: {
                 clientsClaim: true,
                 globPatterns: ['**/*.{js,css,html,woff2,png,svg,ico,webmanifest}'],
-                // The satellite chunk is opt-in, so the app shell does not
-                // precache it; it is runtime-cached below the first time the
-                // layer is turned on, and then works offline.
-                globIgnores: ['**/native/**', '**/*.wasm', '**/satellites-*.js'],
+                // Opt-in assets (the ?offscreen=1 renderer, inline SGP4) are not
+                // part of an install. The route below caches each the first
+                // time it is requested; see scripts/pwa-assets.mjs.
+                globIgnores: ['**/native/**', '**/*.wasm', `${OPTIONAL_DIR}/**`],
                 runtimeCaching: [
                     // First match wins, so the two specific rules lead.
                     {
@@ -206,12 +210,12 @@ export default defineConfig({
                         }
                     },
                     {
-                        urlPattern: ({ url }) => /\/assets\/satellites-[\w-]+\.js$/.test(url.pathname),
+                        urlPattern: new RegExp(`/${OPTIONAL_DIR}/[^/]+\\.js$`),
                         handler: 'CacheFirst',
                         options: {
-                            cacheName: 'satellite-layer',
+                            cacheName: 'optional-features',
                             expiration: {
-                                maxEntries: 4,
+                                maxEntries: 18, // about three builds' worth
                                 maxAgeSeconds: 60 * 60 * 24 * 90 // 90 days; filenames are content-hashed
                             }
                         }
@@ -268,7 +272,8 @@ export default defineConfig({
         chunkSizeWarningLimit: 750,
         rollupOptions: {
             output: {
-                manualChunks
+                manualChunks,
+                chunkFileNames
             }
         }
     }

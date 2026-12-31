@@ -185,9 +185,17 @@ async function bootstrap() {
 }
 
 // `?offscreen=1`: the render-worker prototype (#193) replaces the whole boot.
-const boot = wantsOffscreenRenderer()
-    ? import('./offscreen/offscreen-app.js').then(({ bootstrapOffscreen }) => bootstrapOffscreen(state))
-    : bootstrap();
+// It is opt-in and not precached, so offline before its first use it cannot
+// load; the standard renderer takes over then.
+const bootOffscreen = () =>
+    import('./offscreen/offscreen-app.js')
+        .then(({ bootstrapOffscreen }) => bootstrapOffscreen(state))
+        .catch((error) => {
+            console.warn('Offscreen renderer unavailable, using the standard one:', error);
+            showToast(t('optionalRendererUnavailable'), 'warning', 8000);
+            return bootstrap();
+        });
+const boot = wantsOffscreenRenderer() ? bootOffscreen() : bootstrap();
 boot.then(() => {
     // Startup has settled: the first weather load and its extras are done (or
     // failed and said so). The e2e specs wait for this instead of sleeping.

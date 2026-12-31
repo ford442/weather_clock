@@ -60,6 +60,8 @@
  * @property {string} zodiacSidereal
  * @property {string} satellitesOn
  * @property {string} satellitesOff
+ * @property {string} satellitesUnavailable
+ * @property {string} optionalRendererUnavailable
  * @property {(args: {description?: string, temp?: number|string, unit?: string, precip?: string, sunset?: string}) => string} sceneSummary
  */
 
@@ -130,6 +132,8 @@ const STRINGS = {
         zodiacSidereal: 'Zodiac band on — sidereal signs.',
         satellitesOn: 'Satellites on.',
         satellitesOff: 'Satellites hidden.',
+        satellitesUnavailable: 'Could not load satellites. Check your connection, then reload.',
+        optionalRendererUnavailable: 'The optional renderer could not load. Using the standard one.',
         sceneSummary: ({ description, temp, unit, precip, sunset }) => {
             let s = `${description}, ${temp}°${unit}`;
             if (precip) s += `, ${precip}`;
@@ -204,6 +208,8 @@ const STRINGS = {
         zodiacSidereal: 'Banda zodiacal activada — signos siderales.',
         satellitesOn: 'Satélites activados.',
         satellitesOff: 'Satélites ocultos.',
+        satellitesUnavailable: 'No se pudieron cargar los satélites. Comprueba tu conexión y recarga la página.',
+        optionalRendererUnavailable: 'No se pudo cargar el renderizador opcional. Se usa el estándar.',
         sceneSummary: ({ description, temp, unit, precip, sunset }) => {
             let s = `${description}, ${temp}°${unit}`;
             if (precip) s += `, ${precip}`;

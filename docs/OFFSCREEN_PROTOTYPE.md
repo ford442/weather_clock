@@ -5,6 +5,11 @@
 worker's own `requestAnimationFrame`. The page keeps the DOM. It is a
 prototype: off by default, clock mode only.
 
+Because it is opt-in, a PWA install does not download it (the worker carries its
+own copy of three.js). Its files are emitted to `assets/optional/` and cached the
+first time `?offscreen=1` is opened with the service worker in control. If they
+cannot load (offline before that), the standard renderer boots instead.
+
 ## What runs where
 
 | Main thread (`src/offscreen/offscreen-app.js`)                    | Render worker (`src/workers/render.worker.js`)                      |
