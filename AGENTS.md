@@ -191,6 +191,8 @@ Recapture from CI, not from a laptop, so the baselines come from the renderer th
 
 Specs wait for `body[data-app-ready="true"]` (set by `main.js` once boot and the first weather load have settled) through `launchApp()`. Do not sleep for startup or for a lighting transition; use `waitForAppReady()` and `settleScene()`.
 
+Specs that check behaviour rather than pixels set `test.use({ deviceScaleFactor: BEHAVIOR_SCALE })`: same CSS layout, a quarter of the canvas pixels. Every Playwright action waits for animation frames, so on software WebGL the frame cost, not the sleeps, is most of a spec's run time.
+
 ---
 
 ## Code Style Guidelines

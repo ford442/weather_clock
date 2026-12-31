@@ -171,6 +171,14 @@ export async function waitForAppReady(page) {
     });
 }
 
+/**
+ * Device scale factor for specs that check behaviour, not pixels: the CSS layout
+ * is the same 1280×720, but the canvas is drawn at 640×360. Every Playwright
+ * action waits for animation frames, and on software WebGL a frame's cost is
+ * mostly its pixel count. The visual specs stay at 1.
+ */
+export const BEHAVIOR_SCALE = 0.5;
+
 /** Load the app in test mode and wait until it has booted. */
 export async function launchApp(page, { query = '' } = {}) {
     const separator = query ? '&' : '';

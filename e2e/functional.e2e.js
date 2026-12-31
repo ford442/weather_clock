@@ -8,13 +8,16 @@ import {
     searchForLocation,
     buildForecastDays,
     waitForAppReady,
-    settleScene
+    settleScene,
+    BEHAVIOR_SCALE
 } from './helpers.js';
 
 /**
  * Functional e2e specs — cheap behavior checks beyond screenshots.
  * All specs run hermetically: external APIs are routed to fixtures.
  */
+test.use({ deviceScaleFactor: BEHAVIOR_SCALE });
+
 test.describe('functional', () => {
     test.beforeEach(async ({ page }) => {
         await mockExternalAPIs(page);
