@@ -70,15 +70,6 @@ jobs:
               env:
                   PLAYWRIGHT_HEADED_WEBGPU: '1'
 
-            - name: TEMPORARY re-render goldens to measure run-to-run drift
-              run: npx playwright test e2e/visual.e2e.js --project=chromium -g "visual:" --update-snapshots=all --reporter=list
-
-            - name: TEMPORARY upload the re-rendered goldens
-              uses: actions/upload-artifact@v4
-              with:
-                  name: rerendered-goldens
-                  path: e2e/visual.e2e.js-snapshots/
-
             - name: Upload Playwright report and diffs as artifacts on failure
               if: failure()
               uses: actions/upload-artifact@v4
