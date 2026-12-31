@@ -66,6 +66,9 @@ jobs:
 
             - name: Run visual regression + functional e2e tests
               run: npx playwright test
+              env:
+                  # TEMPORARY: browser stderr, to see why the WebGPU device is lost.
+                  DEBUG: pw:browser
 
             - name: Upload Playwright report and diffs as artifacts on failure
               if: failure()
