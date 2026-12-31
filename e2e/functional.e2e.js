@@ -6,7 +6,9 @@ import {
     mockHealthData,
     mockSearchResult,
     searchForLocation,
-    buildForecastDays
+    buildForecastDays,
+    waitForAppReady,
+    settleScene
 } from './helpers.js';
 
 /**
@@ -99,7 +101,7 @@ test.describe('functional', () => {
         await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), 'weatherclock_unit')).toBe(expectedUnit);
 
         await page.reload();
-        await page.waitForFunction(() => Boolean(window.aetherDebug), null, { timeout: 90_000 });
+        await waitForAppReady(page);
         await expect(toggle).toHaveAttribute('data-unit', expectedUnit);
     });
 
@@ -491,21 +493,20 @@ test.describe('shared moment', () => {
         await launchApp(page);
         await page.evaluate(() => window.setDebugTime(4)); // 23:00 in New York (tests run in UTC)
         await page.keyboard.press('z'); // zodiac: tropical
-        await page.waitForTimeout(1500);
+        await settleScene(page);
 
         const shareUrl = await page.evaluate(() => window.aetherDebug.getShareUrl());
         expect(shareUrl).toMatch(/#sky=1;40\.71,-74\.01;\d+;\d\.1\.0;clock$/);
         const sharedTime = Number(shareUrl.split(';')[2]);
         const original = await photoHash(page);
+        await page.close(); // two live SwiftShader render loops would starve each other
 
         const second = await browser.newPage();
         await mockExternalAPIs(second);
         await second.goto(shareUrl.slice(shareUrl.indexOf('/', 'https://'.length)));
-        await second.waitForFunction(() => typeof window.aetherDebug?.renderPhoto === 'function', null, {
-            timeout: 90_000
-        });
-        await expect(second.locator('body')).toHaveAttribute('data-weather-state', 'ready', { timeout: 30_000 });
-        await second.waitForTimeout(1500);
+        await waitForAppReady(second);
+        await expect(second.locator('body')).toHaveAttribute('data-weather-state', 'ready');
+        await settleScene(second);
 
         const restored = await second.evaluate(() => ({
             time: window.aetherDebug.getSimulationTime().getTime(),
@@ -523,7 +524,7 @@ test.describe('shared moment', () => {
 
         // A different moment must not hash the same (the check has teeth).
         await second.evaluate(() => window.setDebugTime(17)); // midday in New York
-        await second.waitForTimeout(7000); // lighting eases over ~5 s
+        await settleScene(second);
         const noon = await photoHash(second);
         const other = distance(original, noon);
         console.log(`shared-moment luma distance: other=${other.toFixed(2)}`);
@@ -563,7 +564,7 @@ test.describe('graphics context loss', () => {
             return window.aetherDebug.setAtmosphereTier('high');
         });
         await page.waitForFunction(() => window.aetherDebug.getAtmosphereState().lut?.skyViewRuns > 0);
-        await page.waitForTimeout(6000);
+        await settleScene(page);
         const read = () =>
             page.evaluate(() => ({
                 time: window.aetherDebug.getSimulationTime().getTime(),
@@ -586,7 +587,7 @@ test.describe('graphics context loss', () => {
         const restored = await read();
         expect(restored.lut.transmittanceRuns).toBeGreaterThan(lost.lut.transmittanceRuns);
         expect(restored.lut.skyViewRuns).toBeGreaterThan(lost.lut.skyViewRuns);
-        await page.waitForTimeout(3000);
+        await settleScene(page);
         expect(await brightness(page)).toBeGreaterThan(litBefore * 0.8);
         expect(errors).toEqual([]);
     });

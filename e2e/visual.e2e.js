@@ -1,33 +1,54 @@
 import { test, expect } from '@playwright/test';
-import { launchApp, applyScenario, buildForecastDays, FORECAST_VIGNETTE_HOURS } from './helpers.js';
+import {
+    launchApp,
+    launchVisualApp,
+    renderScenario,
+    mockAllNetwork,
+    buildForecastDays,
+    FORECAST_VIGNETTE_HOURS,
+    VISUAL_CAPTURE
+} from './helpers.js';
 
 /**
- * Visual regression — port of verification/suite/run_all.py.
+ * Visual regression: eight time/weather scenarios at 1280×720 on SwiftShader.
+ * launchVisualApp() holds the date, place, network, randomness and frame count
+ * still, so two runs of one commit give the same pixels. A difference is a
+ * change in the app; recapture only after looking at it.
  *
- * Same scenario matrix, viewport (1280×720), and SwiftShader launch flags as the
- * Python suite, so the committed baselines remain comparable. `threshold` is the
- * pixelmatch per-pixel YIQ deadband (standing in for Pillow's 0.08 RGB-distance
- * filter); `maxDiffPixelRatio` carries over each scenario's allowed mismatch.
+ * `threshold` is the pixelmatch per-pixel YIQ deadband; `maxDiffPixelRatio` is
+ * each scenario's allowed mismatch. Precipitation takes the ambient colour and
+ * is faint once the lighting has settled, so `falling` also asserts that the
+ * system is drawing rather than leaving that to the pixels.
  */
 const SCENARIOS = [
-    { name: 'sunny_day', hour: 12, code: 0, waitMs: 3000, maxDiffPixelRatio: 0.02 },
-    { name: 'cloudy_day', hour: 12, code: 3, waitMs: 6000, maxDiffPixelRatio: 0.22 },
-    { name: 'heavy_rain', hour: 12, code: 65, waitMs: 6000, maxDiffPixelRatio: 0.35 },
-    { name: 'thunderstorm', hour: 12, code: 95, waitMs: 6000, maxDiffPixelRatio: 0.35 },
-    { name: 'snow', hour: 12, code: 75, waitMs: 6000, maxDiffPixelRatio: 0.15 },
-    { name: 'night_clear', hour: 23, code: 0, waitMs: 3000, maxDiffPixelRatio: 0.02 },
-    { name: 'sunset', hour: 18.5, code: 0, waitMs: 4000, maxDiffPixelRatio: 0.02 },
-    { name: 'fog', hour: 8, code: 45, waitMs: 4000, maxDiffPixelRatio: 0.4 }
+    { name: 'sunny_day', hour: 12, code: 0, maxDiffPixelRatio: 0.02 },
+    { name: 'cloudy_day', hour: 12, code: 3, maxDiffPixelRatio: 0.22 },
+    { name: 'heavy_rain', hour: 12, code: 65, maxDiffPixelRatio: 0.35, falling: 'currRain' },
+    { name: 'thunderstorm', hour: 12, code: 95, maxDiffPixelRatio: 0.35, falling: 'currRain' },
+    { name: 'snow', hour: 12, code: 75, maxDiffPixelRatio: 0.15, falling: 'currSnow' },
+    { name: 'night_clear', hour: 23, code: 0, maxDiffPixelRatio: 0.02 },
+    { name: 'sunset', hour: 18.5, code: 0, maxDiffPixelRatio: 0.02 },
+    { name: 'fog', hour: 8, code: 45, maxDiffPixelRatio: 0.4 }
 ];
+
+// Scenario hours are local to the capture's location, not to CI's UTC.
+test.use({ timezoneId: VISUAL_CAPTURE.timezoneId });
 
 for (const scenario of SCENARIOS) {
     test(`visual: ${scenario.name}`, async ({ page }) => {
-        await launchApp(page);
-        await applyScenario(page, scenario);
+        await launchVisualApp(page);
+        await renderScenario(page, scenario);
+        if (scenario.falling) {
+            const falling = await page.evaluate((name) => {
+                const system = window.aetherDebug.weatherEffects[name];
+                return { visible: system.mesh.visible, active: system.activeCount > 0 };
+            }, scenario.falling);
+            expect(falling).toEqual({ visible: true, active: true });
+        }
         // NOTE: expect(page).toHaveScreenshot() cannot be used here — its
         // stability check requires two identical consecutive screenshots, which
         // a live WebGL animation loop never produces. Compare the buffer directly.
-        const screenshot = await page.screenshot();
+        const screenshot = await page.screenshot({ animations: 'disabled' });
         expect(screenshot).toMatchSnapshot(`${scenario.name}.png`, {
             maxDiffPixelRatio: scenario.maxDiffPixelRatio,
             threshold: 0.1
@@ -36,6 +57,10 @@ for (const scenario of SCENARIOS) {
 }
 
 test.describe('app and forecast smoke checks', () => {
+    test.beforeEach(async ({ page }) => {
+        await mockAllNetwork(page);
+    });
+
     test('debug hooks and core UI are ready', async ({ page }) => {
         await launchApp(page);
 

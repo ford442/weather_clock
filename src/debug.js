@@ -2,6 +2,7 @@
 import { getSkyEvents } from './sky/skyEvents.js';
 import { updateWeatherLighting } from './weatherLighting.js';
 import { updateWeatherDisplay } from './ui.js';
+import { getActiveWeatherData } from './weather-simulation.js';
 import { buildHourlyTimelineFromDay } from './dailyForecast.js';
 import { SCENE_LAYOUT } from './scene-layout.js';
 import { toggleDrawer, validateDomBindings, verifyZIndexStack } from './ui/chrome.js';
@@ -120,7 +121,7 @@ export function setupDebugAPI(state, services, scene3d) {
 
     // Debug function: set time
     window.setDebugTime = (hour) => {
-        state.simulationTime.setHours(hour, 0, 0, 0);
+        state.simulationTime.setHours(Math.floor(hour), Math.round((hour % 1) * 60), 0, 0);
 
         if (state.weatherData) {
             const astroData = astronomyService.update(
@@ -151,6 +152,25 @@ export function setupDebugAPI(state, services, scene3d) {
         ambientLight,
         getSimulationTime: () => state.simulationTime,
         getWeatherData: () => state.weatherData,
+        /**
+         * Lights, sky uniforms and fog ease 1 % per rendered frame, so how far
+         * they have got depends on the frame rate. Run that ease to its target
+         * for the current instant now, so a capture does not.
+         */
+        settleLighting: (/** @type {number} */ steps = 1000) => {
+            const active = getActiveWeatherData(state.simulationTime, state.weatherData);
+            if (!active) return false;
+            const astro = astronomyService.update(
+                state.simulationTime,
+                weatherService.latitude ?? 0,
+                weatherService.longitude ?? 0,
+                20
+            );
+            for (let i = 0; i < steps; i++) {
+                updateWeatherLighting(scene, sunLight, moonLight, ambientLight, sky, active, astro);
+            }
+            return true;
+        },
         /** Nowcast coverage, the rate right now, and any precipitation on its way. */
         getNowcastState: () => {
             const nowcast = state.weatherData?.nowcast;
