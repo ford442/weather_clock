@@ -64,19 +64,11 @@ jobs:
             - name: Install Playwright Chromium
               run: npx playwright install --with-deps chromium
 
-            - name: TEMPORARY probe WebGPU launch flags
-              continue-on-error: true
-              timeout-minutes: 15
-              run: |
-                  npx vite --port 5173 --strictPort > /tmp/vite.log 2>&1 &
-                  vite=$!
-                  sleep 8
-                  node e2e/tmp-gpu-probe.mjs
-                  xvfb-run -a node e2e/tmp-gpu-probe.mjs headed
-                  kill $vite
-
+            # xvfb gives the headed webgpu project its display; see playwright.config.js.
             - name: Run visual regression + functional e2e tests
-              run: npx playwright test
+              run: xvfb-run -a npx playwright test
+              env:
+                  PLAYWRIGHT_HEADED_WEBGPU: '1'
 
             - name: Upload Playwright report and diffs as artifacts on failure
               if: failure()
