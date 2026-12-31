@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test';
-import { FIXTURES, mockExternalAPIs, launchApp } from './helpers.js';
+import { FIXTURES, mockExternalAPIs, launchApp, BEHAVIOR_SCALE } from './helpers.js';
+
+test.use({ deviceScaleFactor: BEHAVIOR_SCALE });
 
 /** Today's date in the browser, which playwright.config pins to UTC. */
 const today = new Date().toISOString().slice(0, 10);

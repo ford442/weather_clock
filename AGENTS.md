@@ -143,7 +143,7 @@ The app has three viewing modes:
 - Specs use the `.e2e.js` suffix (Playwright `testMatch`) so Vitest never picks them up.
 - `visual.e2e.js` covers the canonical weather/time screenshot matrix plus UI/debug readiness and forecast-mode smoke checks.
 - `functional.e2e.js` covers behavior flows (mode cycling, unit/search/quality persistence, the `?offscreen=1` worker) with all external APIs mocked.
-- `parity.e2e.js` and `device-loss.e2e.js` run only in the `webgpu` Playwright project (full Chromium on SwiftShader's Vulkan ICD). The harness in `e2e/parity/` renders the moon, aurora, and precipitation kernels on both `WebGLRenderer` and `WebGPURenderer` and checks them against the JS executor; the moon strip has one committed baseline for both backends. Set `PLAYWRIGHT_CHROMIUM_PATH` when the preinstalled Chromium doesn't match the pinned Playwright.
+- `parity.e2e.js` and `device-loss.e2e.js` run only in the `webgpu` Playwright project (full Chromium on SwiftShader's Vulkan ICD). CI runs that project headed under `xvfb-run` (`PLAYWRIGHT_HEADED_WEBGPU=1`), because the runner cannot present a WebGPU canvas headless. The harness in `e2e/parity/` renders the moon, aurora, and precipitation kernels on both `WebGLRenderer` and `WebGPURenderer` and checks them against the JS executor; the moon strip has one committed baseline for both backends. Set `PLAYWRIGHT_CHROMIUM_PATH` when the preinstalled Chromium doesn't match the pinned Playwright.
 - Committed baselines live in `e2e/visual.e2e.js-snapshots/` (Playwright's per-platform naming).
 - `test-results/` and `playwright-report/` are generated locally and ignored by git.
 - Screenshots are compared via `page.screenshot()` + `toMatchSnapshot()` — `toHaveScreenshot()` cannot be used because its stability check requires identical consecutive frames, which the live WebGL loop never produces.
@@ -181,7 +181,17 @@ npx playwright test e2e/functional.e2e.js   # functional specs only (fast)
 
 Mismatch artifacts land in `test-results/` and the HTML report in `playwright-report/` (both gitignored).
 
-The specs append `?test=1` to every URL so the service worker is disabled during visual regression, keeping screenshots deterministic. Launch flags force SwiftShader (software WebGL) so baselines match CI's renderer. `playwright.config.js` also pins `timezoneId: 'UTC'`, because `setDebugTime(hour)` sets _local_ clock hours and the sun (and the sundial's shadow) follows; without the pin a machine outside UTC renders New York at a different solar hour. Scenarios still run on today's date, so slow seasonal drift in sun angle is expected between recaptures.
+The specs append `?test=1` to every URL so the service worker is disabled. Launch flags force SwiftShader (software WebGL) so baselines match CI's renderer.
+
+**A visual capture holds everything still** (`launchVisualApp()` / `renderScenario()` in `e2e/helpers.js`, constants in `VISUAL_CAPTURE`): the date and place (New York, noon on the 2026-09-22 equinox, with the browser in `America/New_York`, so scenario hours are local), the network (fixtures; anything else is aborted), `Math.random` (seeded), and the clock (paused; the spec then draws exactly 30 frames of 200 ms). Lighting eases 1 % per rendered frame, so `aetherDebug.settleLighting()` runs that ease to its target before the frames are drawn. Two runs of one commit give the same pixels: treat a diff as a change in the app, never as noise, and never widen a threshold to hide one. Any change to scene content can shift the seeded random stream and so move particles and cloud puffs.
+
+Recapture from CI, not from a laptop, so the baselines come from the renderer that checks them: delete the affected PNGs, push, and take the `-actual.png` files from the run's `playwright-report` artifact.
+
+`playwright.config.js` pins `timezoneId: 'UTC'` for every other spec, because `setDebugTime(hour)` sets _local_ clock hours.
+
+Specs wait for `body[data-app-ready="true"]` (set by `main.js` once boot and the first weather load have settled) through `launchApp()`. Do not sleep for startup or for a lighting transition; use `waitForAppReady()` and `settleScene()`.
+
+Specs that check behaviour rather than pixels set `test.use({ deviceScaleFactor: BEHAVIOR_SCALE })`: same CSS layout, a quarter of the canvas pixels. Every Playwright action waits for animation frames, so on software WebGL the frame cost, not the sleeps, is most of a spec's run time.
 
 ---
 
@@ -241,6 +251,7 @@ Strict mode is fully on, so every new parameter, field, and `let x = null` needs
         ```javascript
         window.setDebugWeather(65); // Force Heavy Rain (0 = Clear, 71 = Snow, 95 = Thunderstorm)
         window.setDebugTime(14.5); // Jump to 2:30 PM
+        window.aetherDebug.settleLighting(); // finish the lighting ease now instead of over a few seconds
         window.aetherDebug.getSimulationTime();
         window.aetherDebug.getWeatherData();
         window.aetherDebug.getSunPosition();

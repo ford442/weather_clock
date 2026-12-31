@@ -179,7 +179,7 @@ export async function bootstrapOffscreen(state) {
 
     window.setDebugTime = (/** @type {number} */ hour) => {
         state.simulationTime = now();
-        state.simulationTime.setHours(hour, 0, 0, 0);
+        state.simulationTime.setHours(Math.floor(hour), Math.round((hour % 1) * 60), 0, 0);
         state.isTimeFrozen = true;
         pushClock();
     };

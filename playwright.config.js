@@ -54,12 +54,17 @@ export default defineConfig({
         // WebGPU: full Chromium (the headless shell cannot back a WebGPU canvas)
         // on SwiftShader's Vulkan ICD, which exposes a WebGPU adapter. Runs the
         // backend-parity and device-loss specs only.
+        //
+        // CI runs it headed, under xvfb: headless, the runner cannot create the
+        // swap chain for a presented WebGPU canvas, and the device is lost at
+        // boot. `--disable-vulkan-surface` draws to that window without one.
         {
             name: 'webgpu',
             testMatch: WEBGPU_SPECS,
             use: {
                 browserName: 'chromium',
                 channel: 'chromium',
+                headless: !process.env.PLAYWRIGHT_HEADED_WEBGPU,
                 launchOptions: {
                     executablePath: chromiumPath,
                     args: [
@@ -69,7 +74,8 @@ export default defineConfig({
                         '--enable-unsafe-webgpu',
                         '--enable-features=Vulkan',
                         '--use-vulkan=swiftshader',
-                        '--use-angle=vulkan',
+                        '--use-angle=swiftshader',
+                        '--disable-vulkan-surface',
                         '--use-webgpu-adapter=swiftshader',
                         '--enable-unsafe-swiftshader'
                     ]

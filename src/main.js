@@ -188,7 +188,11 @@ async function bootstrap() {
 const boot = wantsOffscreenRenderer()
     ? import('./offscreen/offscreen-app.js').then(({ bootstrapOffscreen }) => bootstrapOffscreen(state))
     : bootstrap();
-boot.catch((error) => {
+boot.then(() => {
+    // Startup has settled: the first weather load and its extras are done (or
+    // failed and said so). The e2e specs wait for this instead of sleeping.
+    document.body.dataset.appReady = 'true';
+}).catch((error) => {
     console.error('Application initialization failed:', error);
     showToast(t('graphicsInitFailed'), 'error', 8000);
 });

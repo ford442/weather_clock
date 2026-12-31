@@ -64,8 +64,11 @@ jobs:
             - name: Install Playwright Chromium
               run: npx playwright install --with-deps chromium
 
+            # xvfb gives the headed webgpu project its display; see playwright.config.js.
             - name: Run visual regression + functional e2e tests
-              run: npx playwright test
+              run: xvfb-run -a npx playwright test
+              env:
+                  PLAYWRIGHT_HEADED_WEBGPU: '1'
 
             - name: Upload Playwright report and diffs as artifacts on failure
               if: failure()

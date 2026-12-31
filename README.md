@@ -144,11 +144,7 @@ npm run test:e2e
 npx playwright test e2e/functional.e2e.js
 ```
 
-If visual regressions are expected or intended (e.g., after updating shaders or lighting), update the committed baselines with:
-
-```bash
-npm run test:e2e:update
-```
+Visual captures hold the date, place, network, randomness and clock still, so a diff means the app changed. If the change is intended (e.g., after updating shaders or lighting), recapture the baselines from CI: delete the affected PNGs, push, and take the `-actual.png` files from the run's `playwright-report` artifact. `npm run test:e2e:update` writes local captures, which are useful for looking but may not match CI's renderer.
 
 On CI, if the visual regression job fails, the Playwright HTML report and diff artifacts are automatically uploaded as a workflow run artifact (`playwright-report`). See [AGENTS.md](./AGENTS.md#visual--functional-e2e-e2e) for more detail.
 

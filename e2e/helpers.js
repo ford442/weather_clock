@@ -1,8 +1,7 @@
 /**
  * Shared helpers for e2e specs.
  *
- * Mirrors the readiness/determinism strategy of the retired Python suite:
- * every page loads with `?test=1` (service worker disabled) and scenarios are
+ * Every page loads with `?test=1` (service worker disabled) and scenarios are
  * driven through the app's debug hooks (window.setDebugTime / setDebugWeather).
  */
 
@@ -160,33 +159,122 @@ export async function mockHealthData(page, { airQuality = FIXTURES.openMeteoAirQ
 }
 
 /**
- * Load the app in test mode and wait until the debug hooks are ready.
- * Replicates the retired Python suite's readiness logic.
+ * Wait for the app's boot to finish (main.js sets the flag): debug hooks wired
+ * and the first weather load, with its extras, applied or reported as failed.
+ * Polls on a timer so it also works while the visual specs hold the clock still.
+ * @param {import('@playwright/test').Page} page
  */
-export async function launchApp(page, { query = '' } = {}) {
-    const separator = query ? '&' : '';
-    await page.goto(`/?test=1${separator}${query}`);
-    await page.waitForSelector('canvas', { timeout: 15_000 });
-    await page.waitForTimeout(3000); // Let initial assets/layout settle
-    await page.waitForFunction(
-        () =>
-            Boolean(window.aetherDebug) &&
-            typeof window.setDebugTime === 'function' &&
-            typeof window.setDebugWeather === 'function',
-        null,
-        { timeout: 90_000 }
-    );
+export async function waitForAppReady(page) {
+    await page.waitForFunction(() => document.body.dataset.appReady === 'true', null, {
+        timeout: 90_000,
+        polling: 100
+    });
 }
 
 /**
- * Apply a time/weather scenario exactly like the Python suite did:
- * time first (weather regenerates the debug timeline around simulationTime),
- * then weather, then a settle wait for transitions and particles.
+ * Device scale factor for specs that check behaviour, not pixels: the CSS layout
+ * is the same 1280×720, but the canvas is drawn at 640×360. Every Playwright
+ * action waits for animation frames, and on software WebGL a frame's cost is
+ * mostly its pixel count. The visual specs stay at 1.
  */
-export async function applyScenario(page, { hour, code, waitMs }) {
-    await page.evaluate((h) => window.setDebugTime(h), hour);
-    await page.evaluate((c) => window.setDebugWeather(c), code);
-    await page.waitForTimeout(waitMs);
+export const BEHAVIOR_SCALE = 0.5;
+
+/** Load the app in test mode and wait until it has booted. */
+export async function launchApp(page, { query = '' } = {}) {
+    const separator = query ? '&' : '';
+    await page.goto(`/?test=1${separator}${query}`);
+    await waitForAppReady(page);
+}
+
+/**
+ * Let the live loop draw the current state, ease the lighting to its target,
+ * then draw that. Use instead of sleeping through a lighting transition.
+ * @param {import('@playwright/test').Page} page
+ */
+export async function settleScene(page) {
+    await page.evaluate(async () => {
+        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        await frame();
+        await frame();
+        window.aetherDebug.settleLighting();
+        await frame();
+        await frame();
+    });
+}
+
+/**
+ * Route every endpoint to a fixture, and fail anything else that would leave
+ * the machine, so a new endpoint cannot make a run depend on the network.
+ * @param {import('@playwright/test').Page} page
+ */
+export async function mockAllNetwork(page) {
+    // Routes registered later win, so the catch-all goes first.
+    await page.route(/^https?:\/\/(?!(127\.0\.0\.1|localhost)[:/])/, (route) => route.abort());
+    await mockExternalAPIs(page);
+}
+
+/**
+ * What the visual specs hold still. Change any of it and the baselines change.
+ */
+export const VISUAL_CAPTURE = Object.freeze({
+    /**
+     * Noon in New York (the app's default location) on the September equinox,
+     * so each scenario hour looks like its name: sunrise 06:44, sunset 18:55.
+     */
+    instant: '2026-09-22T16:00:00Z',
+    timezoneId: 'America/New_York',
+    /** Frames drawn after the scenario is applied: 6 s of scene time. */
+    frames: 30,
+    frameMs: 200
+});
+
+/**
+ * Boot for a screenshot: no network, a fixed place, a seeded `Math.random`, and
+ * a clock that only moves when the spec moves it. The frame count, every frame's
+ * delta, and so every particle are then the same on any machine.
+ * @param {import('@playwright/test').Page} page
+ */
+export async function launchVisualApp(page) {
+    await mockAllNetwork(page);
+    await page.addInitScript(() => {
+        // mulberry32
+        let seed = 0x9e3779b9;
+        Math.random = () => {
+            seed = (seed + 0x6d2b79f5) | 0;
+            let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+            t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+            return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+        // A saved place: no geolocation attempt and no fallback notice.
+        localStorage.setItem('weatherclock_lat', '40.7128');
+        localStorage.setItem('weatherclock_lon', '-74.006');
+        localStorage.setItem('weatherclock_location', 'New York');
+    });
+    const instant = new Date(VISUAL_CAPTURE.instant);
+    await page.clock.install({ time: new Date(instant.getTime() - 1000) });
+    await page.clock.pauseAt(instant);
+    await launchApp(page);
+    await page.evaluate(() => document.fonts.ready);
+}
+
+/**
+ * Apply a time/weather scenario and draw it. Time goes first, because the debug
+ * timeline is generated around the simulation time.
+ * @param {import('@playwright/test').Page} page
+ * @param {{hour: number, code: number}} scenario
+ */
+export async function renderScenario(page, { hour, code }) {
+    await page.evaluate(
+        ([h, c]) => {
+            window.setDebugTime(h);
+            window.setDebugWeather(c);
+            window.aetherDebug.settleLighting();
+        },
+        [hour, code]
+    );
+    for (let frame = 0; frame < VISUAL_CAPTURE.frames; frame++) {
+        await page.clock.fastForward(VISUAL_CAPTURE.frameMs);
+    }
 }
 
 /**
