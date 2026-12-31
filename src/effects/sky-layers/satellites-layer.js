@@ -53,21 +53,23 @@ export class SatellitesLayer extends SkyLayer {
      * the layer is drawing (or failed to load, leaving the toggle dark).
      * @param {boolean} visible
      * @param {import('./sky-layer.js').SkyObserverState} [observer]
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} false only when the layer could not be loaded
      */
     async show(visible, observer) {
         this.visible = !!visible;
         if (observer) this._observer = observer;
         if (!this.visible) {
             this.layer?.setVisible(false);
-            return;
+            return true;
         }
         const layer = await this._ensure();
+        if (!layer) return this.context.disposed();
         // The toggle may have been flipped back off while the chunk loaded.
-        if (!layer || !this.visible) return;
+        if (!this.visible) return true;
         layer.setVisible(true);
         this._refreshPositions();
         this._refreshLiveElements();
+        return true;
     }
 
     /** @param {boolean} visible */

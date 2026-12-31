@@ -93,7 +93,10 @@ async function startWorkerHost(backend) {
  */
 async function startInlineHost(backend) {
     const canvas = createCanvas();
-    const scene = await createRenderScene({ canvas, ...viewport(), backend, quality: 'low' });
+    const scene = await createRenderScene({ canvas, ...viewport(), backend, quality: 'low' }).catch((error) => {
+        canvas.remove();
+        throw error;
+    });
     /** @param {number} now */
     const loop = (now) => {
         scene.frame(now);

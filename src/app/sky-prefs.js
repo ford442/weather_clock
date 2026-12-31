@@ -64,7 +64,10 @@ export function createSkyPreferences(weatherEffects) {
     }
 
     function applySatellites() {
-        weatherEffects.setSkyLayers?.({ satellites: satellitesOn });
+        // Loaded on demand, so it can be missing: offline and never fetched.
+        void Promise.resolve(weatherEffects.setSkyLayers?.({ satellites: satellitesOn })).then((loaded) => {
+            if (loaded === false) showToast(t('satellitesUnavailable'), 'warning');
+        });
     }
 
     return {

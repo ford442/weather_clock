@@ -340,9 +340,9 @@ export class StarField {
      * Show or hide the satellite layer. Off by default. The first time it is
      * turned on, the layer and SGP4 are fetched as a separate chunk; the
      * returned promise settles once the layer is drawing (or has failed to
-     * load, in which case the toggle quietly stays dark).
+     * load, in which case the toggle stays dark).
      * @param {boolean} visible
-     * @returns {Promise<void>}
+     * @returns {Promise<boolean>} false only when the layer could not be loaded
      */
     setSatellitesVisible(visible) {
         return this.layers.satellites.show(visible, this.getObserverState());

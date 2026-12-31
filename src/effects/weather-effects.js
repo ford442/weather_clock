@@ -356,7 +356,8 @@ export class WeatherEffects {
     /**
      * Toggle the optional night-sky overlays so the sky can stay uncluttered.
      * @param {{constellations?: boolean, planets?: boolean, labels?: boolean, zodiac?: boolean, zodiacMode?: import('../sky/zodiac.js').ZodiacMode, satellites?: boolean, lightPollution?: number}} options
-     * @returns {Promise<void>} Settles once an optional layer that loads on demand (satellites) is ready.
+     * @returns {Promise<boolean|void>} Settles once an optional layer that loads on demand (satellites)
+     *     is ready; false if it could not be loaded.
      */
     setSkyLayers({ constellations, planets, labels, zodiac, zodiacMode, satellites, lightPollution } = {}) {
         if (constellations !== undefined) this.starField?.setConstellationsVisible?.(constellations);
