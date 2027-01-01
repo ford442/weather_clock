@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { updateMoonVisuals } from './moonPhase.js';
 import { EclipseCorona, alignMoonForSolarEclipse } from './effects/eclipse-visuals.js';
 import { estimateDanjonL } from './sky/eclipses.js';
-import { updateWeatherLighting } from './weatherLighting.js';
-import { getActiveWeatherData } from './weather-simulation.js';
+import { updateWeatherLighting, REPLAY_TRANSITION_SPEED } from './weatherLighting.js';
+import { getActiveWeatherData, getShownWeather } from './weather-simulation.js';
 import {
     updateTimeDisplay,
     updateWeatherDisplay,
@@ -233,12 +233,20 @@ export class AnimationController {
         }
 
         // ── Advance simulation time ──
-        const timeScale = state.isTimeFrozen
-            ? 0
-            : state.isTimeWarping
-              ? state.timeSpeed
-              : ANIMATION_CONFIG.realTimeScale;
-        state.simulationTime = new Date(state.simulationTime.getTime() + delta * 1000 * timeScale);
+        const { replay } = state;
+        if (replay) {
+            // Only the time-lapse recorder sets isTimeWarping during a replay.
+            const timeScale = state.isTimeWarping ? state.timeSpeed : null;
+            state.simulationTime = new Date(replay.step(state.simulationTime.getTime(), delta, timeScale));
+        } else {
+            const timeScale = state.isTimeFrozen
+                ? 0
+                : state.isTimeWarping
+                  ? state.timeSpeed
+                  : ANIMATION_CONFIG.realTimeScale;
+            state.simulationTime = new Date(state.simulationTime.getTime() + delta * 1000 * timeScale);
+        }
+        const shownWeather = getShownWeather(state);
 
         const shouldUpdateReducedMotionEffects = !state.reducedMotion || this._shouldUpdateReducedMotionEffects(delta);
 
@@ -281,7 +289,7 @@ export class AnimationController {
             updateMoonVisuals(moonGroup, astroData.sunPosition, astroData.moonlight, {
                 lunar,
                 danjonL: lunar?.umbralFraction
-                    ? estimateDanjonL(state.weatherData?.airQuality?.aerosolOpticalDepth)
+                    ? estimateDanjonL(shownWeather?.airQuality?.aerosolOpticalDepth)
                     : undefined
             });
             if (!this.eclipseCorona) this.eclipseCorona = new EclipseCorona(scene);
@@ -303,7 +311,7 @@ export class AnimationController {
         /** @type {ReturnType<typeof getActiveWeatherData>} */
         let activeWeatherData = null;
         if (!inForecastVignette) {
-            activeWeatherData = getActiveWeatherData(state.simulationTime, state.weatherData);
+            activeWeatherData = getActiveWeatherData(state.simulationTime, shownWeather);
         }
 
         if (activeWeatherData) {
@@ -325,7 +333,8 @@ export class AnimationController {
                         past: activeWeatherData.past,
                         forecast: activeWeatherData.forecast
                     },
-                    astro
+                    astro,
+                    replay ? REPLAY_TRANSITION_SPEED : undefined
                 );
             }
 
@@ -362,7 +371,7 @@ export class AnimationController {
             }
 
             // Throttled weather display update during time warp
-            if (state.isTimeWarping && Math.random() < ANIMATION_CONFIG.weatherUpdateThrottle) {
+            if (!replay && state.isTimeWarping && Math.random() < ANIMATION_CONFIG.weatherUpdateThrottle) {
                 updateWeatherDisplay(
                     {
                         ...state.weatherData,
@@ -385,7 +394,7 @@ export class AnimationController {
 
                 // tempTrend: how much warmer/cooler today is vs the same date last year
                 // clamped to ±1 over a 10 °C swing
-                const histTemp = state.weatherData?.historicalYearAgo?.temp;
+                const histTemp = replay ? null : state.weatherData?.historicalYearAgo?.temp;
                 const currTemp = activeWeatherData.current?.temp;
                 const tempTrend =
                     histTemp != null && currTemp != null ? Math.max(-1, Math.min(1, (currTemp - histTemp) / 10)) : 0;
@@ -395,7 +404,7 @@ export class AnimationController {
 
             // ── Sparkline — redraw when the simulation hour rolls over ──
             const simHour = Math.floor(state.simulationTime.getTime() / 3_600_000);
-            if (simHour !== this._lastSparklineHour && state.weatherData) {
+            if (!replay && simHour !== this._lastSparklineHour && state.weatherData) {
                 this._lastSparklineHour = simHour;
                 drawSparkline(state.simulationTime, state.weatherData, weatherService);
             }
@@ -467,12 +476,16 @@ export class AnimationController {
 
         // ── Atmosphere theme (drives CSS custom properties) ──
         if (state.weatherData) {
-            updateAtmosphereTheme(renderer, scene, state.weatherData);
+            const themed = replay ? { ...state.weatherData, current: activeWeatherData?.current } : state.weatherData;
+            updateAtmosphereTheme(renderer, scene, /** @type {WeatherData} */ (themed));
         }
 
         this.gpuTimer?.begin();
         pipeline.render();
         this.gpuTimer?.end();
+
+        // Last, because the replay may close here and put the live clock back.
+        replay?.onFrame?.(activeWeatherData);
     }
 
     /**

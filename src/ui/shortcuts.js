@@ -10,7 +10,8 @@
  *   onToggleTimelapse?: () => void,
  *   onCycleNightSky?: () => void,
  *   onCycleZodiac?: () => void,
- *   onToggleSatellites?: () => void
+ *   onToggleSatellites?: () => void,
+ *   onToggleReplay?: () => void
  * }} callbacks
  */
 export function setupKeyboardShortcuts(callbacks) {
@@ -52,6 +53,9 @@ export function setupKeyboardShortcuts(callbacks) {
                 break;
             case 's':
                 callbacks.onToggleSatellites?.();
+                break;
+            case 'r':
+                callbacks.onToggleReplay?.();
                 break;
         }
     });

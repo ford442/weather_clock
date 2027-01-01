@@ -1,0 +1,162 @@
+/* Historical replay: its bar takes the day scrubber's place. */
+
+body.replaying #timeline-scrubber,
+/* These describe now, or were never recorded. */
+body.replaying #current-uv,
+body.replaying #current-aqi,
+body.replaying #current-pollen,
+body.replaying .stat-row:has(#past-precip-prob),
+body.replaying .stat-row:has(#forecast-precip-prob) {
+    display: none;
+}
+
+#replay-bar {
+    position: fixed;
+    bottom: 88px;
+    left: 10%;
+    width: 80%;
+    z-index: 7;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px 16px;
+    box-sizing: border-box;
+    border-radius: 16px;
+    background: rgba(8, 10, 14, 0.6);
+    backdrop-filter: blur(12px);
+}
+
+.replay-main {
+    flex: 1;
+    min-width: 0;
+}
+
+.replay-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 4px 8px;
+    margin-bottom: 10px;
+}
+
+.replay-chips .scrubber-chip {
+    font-variant-numeric: tabular-nums;
+}
+
+.replay-stale {
+    font-size: 11px;
+    color: #ffcc88;
+}
+
+.replay-stale button:disabled {
+    opacity: 0.5;
+    cursor: progress;
+}
+
+.replay-rail {
+    position: relative;
+    height: 58px;
+    cursor: pointer;
+    touch-action: none;
+}
+
+.replay-rail canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+/* Outside the chosen range */
+.replay-outside {
+    position: absolute;
+    top: 13px;
+    bottom: 0;
+    left: 0;
+    background: rgba(8, 10, 14, 0.55);
+    pointer-events: none;
+}
+
+.replay-handle {
+    position: absolute;
+    width: 24px;
+    transform: translateX(-50%);
+    cursor: ew-resize;
+}
+
+.replay-handle::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    pointer-events: none;
+}
+
+/* The cursor is grabbed along the curve, the range by the tabs under it. */
+.replay-handle-cursor {
+    top: 13px;
+    bottom: 0;
+}
+
+.replay-handle-cursor::before {
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    transform: translateX(-50%);
+    background: #fff;
+    box-shadow: 0 0 8px rgb(var(--accent));
+}
+
+.replay-handle-cursor::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    background: rgb(var(--accent));
+    border: 2px solid #fff;
+    box-sizing: border-box;
+    pointer-events: none;
+}
+
+.replay-handle-from,
+.replay-handle-to {
+    top: 100%;
+    height: 20px;
+}
+
+.replay-handle-from::before,
+.replay-handle-to::before {
+    top: 1px;
+    width: 9px;
+    height: 9px;
+    background: rgba(255, 255, 255, 0.85);
+}
+
+.replay-handle-from::before {
+    clip-path: polygon(0 0, 100% 100%, 0 100%);
+}
+
+.replay-handle-to::before {
+    transform: translateX(-100%);
+    clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+.replay-handle:focus-visible {
+    outline: 2px solid rgb(var(--accent));
+    outline-offset: 1px;
+    border-radius: 4px;
+}
+
+@media (max-width: 768px) {
+    #replay-bar {
+        bottom: 78px;
+        left: 3%;
+        width: 94%;
+        gap: 8px;
+        padding: 8px 8px 16px;
+    }
+}

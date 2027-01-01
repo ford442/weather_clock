@@ -18,6 +18,9 @@
  *    pressure it would add on shared origins.
  *  - Ensemble ranges (src/net/ensembleForecast.js): memory-only, 3h TTL, keyed by
  *    location and date range. After a failed refresh a copy up to 12h old is used.
+ *  - Replay history (src/net/replayHistory.js): localStorage-backed, prefixed
+ *    `weatherclock_replay_v1_`, 3 places, 1h TTL. After a failed refresh a copy up
+ *    to 7 days old is replayed and labelled.
  */
 
 /**

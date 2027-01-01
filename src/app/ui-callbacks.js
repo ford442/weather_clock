@@ -24,10 +24,11 @@ import { savePreferences } from './prefs.js';
  *   weatherService: import('../weather.js').WeatherService,
  *   weatherFlow: import('./weather-flow.js').WeatherFlow,
  *   skyPrefs: ReturnType<typeof import('./sky-prefs.js').createSkyPreferences>,
- *   changeQuality: (tier: QualityTier) => Promise<void>
+ *   changeQuality: (tier: QualityTier) => Promise<void>,
+ *   replay?: ReturnType<typeof import('./replay.js').createReplayLauncher>
  * }} deps
  */
-export function createUICallbacks({ state, weatherService, weatherFlow, skyPrefs, changeQuality }) {
+export function createUICallbacks({ state, weatherService, weatherFlow, skyPrefs, changeQuality, replay }) {
     const { applyWeatherData, refreshWeather, handleRateLimited, liveFetchOptions } = weatherFlow;
     let searchRequestId = 0;
 
@@ -59,7 +60,9 @@ export function createUICallbacks({ state, weatherService, weatherFlow, skyPrefs
         onToggleUnit: () => {
             weatherService.toggleUnit();
             updateUnitButton(weatherService);
-            if (state.weatherData) {
+            if (state.replay) {
+                state.replay.needsDisplay = true;
+            } else if (state.weatherData) {
                 updateWeatherDisplay(state.weatherData, weatherService);
                 drawSparkline(state.simulationTime, state.weatherData, weatherService);
             }
@@ -125,7 +128,14 @@ export function createUICallbacks({ state, weatherService, weatherFlow, skyPrefs
             }
         },
 
+        onToggleReplay: () => replay?.toggle(),
+
+        // The time keys drive whichever clock is running: a replay while one is open.
         onToggleTimeWarp: () => {
+            if (state.replay) {
+                replay?.togglePlay();
+                return;
+            }
             if (state.reducedMotion && !state.isTimeWarping) {
                 showToast(t('timeWarpDisabledReducedMotion'), 'info', 2500);
                 return;
@@ -143,12 +153,17 @@ export function createUICallbacks({ state, weatherService, weatherFlow, skyPrefs
         },
 
         onCycleSpeed: () => {
+            if (state.replay) {
+                replay?.cycleRate();
+                return;
+            }
             const speeds = [1, 10, 60];
             const idx = speeds.indexOf(state.timeSpeed);
             state.timeSpeed = speeds[(idx + 1) % speeds.length];
         },
 
         onPause: () => {
+            if (state.replay?.playing) replay?.togglePlay();
             if (state.isTimeWarping) {
                 state.isTimeWarping = false;
                 document.body.classList.toggle('time-warping', false);

@@ -311,9 +311,19 @@ export function interpolateCloudFields(prev, next, factor) {
 }
 
 /**
+ * The payload the scene shows: the recorded weather around the cursor during a
+ * historical replay, otherwise the live data.
+ * @param {AppState} state
+ * @returns {Partial<WeatherData>|null}
+ */
+export function getShownWeather(state) {
+    return state.replay ? state.replay.weatherAt(state.simulationTime.getTime()) : state.weatherData;
+}
+
+/**
  * Get weather data for current, past, and forecast times
  * @param {Date} simulationTime - Current simulation time
- * @param {WeatherData|null} weatherData
+ * @param {Partial<WeatherData>|null} weatherData
  * @returns {{current: WeatherSnapshot, past: WeatherSnapshot|null, forecast: WeatherSnapshot|null}|null}
  */
 export function getActiveWeatherData(simulationTime, weatherData) {

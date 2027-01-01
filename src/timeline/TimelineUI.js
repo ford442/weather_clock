@@ -8,7 +8,7 @@
  * - Weather condition indicators
  */
 
-import { formatDate } from '../i18n/strings.js';
+import { formatDate, t } from '../i18n/strings.js';
 
 export class TimelineUI {
     /** @param {HTMLElement} container */
@@ -75,6 +75,7 @@ export class TimelineUI {
                             <span class="accuracy-label">Forecast Accuracy:</span>
                             <span class="accuracy-value" id="accuracy-value">--%</span>
                         </div>
+                        <button type="button" class="detail-replay" id="detail-replay" hidden></button>
                     </div>
                 </div>
                 
@@ -116,6 +117,10 @@ export class TimelineUI {
         /** @type {HTMLElement|null} */
         this.accuracyValue = this.container.querySelector('#accuracy-value');
         /** @type {HTMLElement|null} */
+        this.detailReplay = this.container.querySelector('#detail-replay');
+        /** @type {string|null} the past day on show, which the replay button opens */
+        this.replayDate = null;
+        /** @type {HTMLElement|null} */
         this.detailClose = this.container.querySelector('#detail-close');
         /** @type {HTMLElement|null} */
         this.dayProxyList = this.container.querySelector('#timeline-day-proxies');
@@ -139,7 +144,7 @@ export class TimelineUI {
 
         (dayColumns || []).forEach((column, i) => {
             const data = column.getData ? column.getData() : column.data;
-            const date = data?.date ? new Date(data.date) : null;
+            const date = data?.date ? new Date(data.date + 'T00:00:00') : null;
             const label =
                 date && !isNaN(date.getTime())
                     ? formatDate(date, { weekday: 'short', month: 'short', day: 'numeric' })
@@ -176,6 +181,13 @@ export class TimelineUI {
      * Bind event listeners
      */
     bindEvents() {
+        if (this.detailReplay) {
+            this.detailReplay.textContent = t('replayThisDay');
+            this.detailReplay.addEventListener('click', () => {
+                window.dispatchEvent(new CustomEvent('replayday', { detail: { date: this.replayDate } }));
+            });
+        }
+
         // Close detail panel
         if (this.detailClose) {
             this.detailClose.addEventListener('click', () => {
@@ -402,6 +414,25 @@ export class TimelineUI {
                 margin-left: 8px;
             }
             
+            .detail-replay {
+                margin-top: 15px;
+                padding: 8px 14px;
+                border-radius: 8px;
+                border: 1px solid rgba(255, 255, 255, 0.25);
+                background: rgba(255, 255, 255, 0.1);
+                color: white;
+                font: 500 13px 'Inter', sans-serif;
+                cursor: pointer;
+            }
+
+            .detail-replay:hover {
+                background: rgba(255, 255, 255, 0.2);
+            }
+
+            .detail-replay[hidden] {
+                display: none;
+            }
+            
             /* Controls */
             .timeline-controls {
                 position: absolute;
@@ -528,7 +559,7 @@ export class TimelineUI {
         }
 
         // Format date
-        const date = new Date(dayData.date);
+        const date = new Date(dayData.date + 'T00:00:00');
         const dateStr = formatDate(date, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
 
         // Update content
@@ -554,6 +585,10 @@ export class TimelineUI {
         } else {
             detailAccuracy.style.display = 'none';
         }
+
+        // Only a day that has happened can be replayed
+        this.replayDate = dayData.type === 'historical' ? dayData.date : null;
+        if (this.detailReplay) this.detailReplay.hidden = !this.replayDate;
 
         // Show panel
         detailPanel.classList.add('visible');

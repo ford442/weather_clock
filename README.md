@@ -46,6 +46,7 @@ The goal: make time *visible* and *tactile*—a living, breathing environment in
 
 - **Decoupled Time** — Simulation time is independent of system time, enabling time-lapse and "rewind" features without touching the clock.
 - **Time Warp** — Fast-forward mode to witness a full 24-hour cycle in 60 seconds, perfect for understanding daily weather patterns.
+- **Historical Replay** — Press `R` to scrub or play back the last 14 days of recorded weather in the same scene, with the sun, moon and stars of that moment. Drag the two tabs under the rail to choose where playback starts and ends; a line marks where the record ends and the forecast begins. In the timeline, open a past day and choose **Replay this day**.
 - **Smooth Interpolation** — Weather state changes (e.g., Clear → Rain) are interpolated over 5 seconds to prevent visual snapping and jarring transitions.
 - **10-Day Forecast View** — Toggle (or press through modes) to a strip of 10 animated canvas vignette cards. Click, tap, or keyboard-focus any day to drive one shared high-quality 3D `DailyScene` with accurate future-date sun/moon position, wind-directed clouds, precipitation, and a time-of-day scrubber.
 

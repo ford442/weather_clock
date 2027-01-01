@@ -2,7 +2,7 @@
 import { getSkyEvents } from './sky/skyEvents.js';
 import { updateWeatherLighting } from './weatherLighting.js';
 import { updateWeatherDisplay } from './ui.js';
-import { getActiveWeatherData } from './weather-simulation.js';
+import { getActiveWeatherData, getShownWeather } from './weather-simulation.js';
 import { buildHourlyTimelineFromDay } from './dailyForecast.js';
 import { SCENE_LAYOUT } from './scene-layout.js';
 import { toggleDrawer, validateDomBindings, verifyZIndexStack } from './ui/chrome.js';
@@ -158,7 +158,7 @@ export function setupDebugAPI(state, services, scene3d) {
          * for the current instant now, so a capture does not.
          */
         settleLighting: (/** @type {number} */ steps = 1000) => {
-            const active = getActiveWeatherData(state.simulationTime, state.weatherData);
+            const active = getActiveWeatherData(state.simulationTime, getShownWeather(state));
             if (!active) return false;
             const astro = astronomyService.update(
                 state.simulationTime,

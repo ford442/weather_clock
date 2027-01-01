@@ -62,6 +62,21 @@
  * @property {string} satellitesOff
  * @property {string} satellitesUnavailable
  * @property {string} optionalRendererUnavailable
+ * @property {string} replayLabel
+ * @property {string} replayPlay
+ * @property {string} replayPause
+ * @property {string} replayClose
+ * @property {string} replaySpeed
+ * @property {(hours: number) => string} replayRate
+ * @property {string} replayCursor
+ * @property {string} replayNow
+ * @property {string} replayFrom
+ * @property {string} replayTo
+ * @property {(time: string) => string} replayStale
+ * @property {string} replayUnavailable
+ * @property {string} replayDayMissing
+ * @property {string} replayPlayDisabledReducedMotion
+ * @property {string} replayThisDay
  * @property {(args: {description?: string, temp?: number|string, unit?: string, precip?: string, sunset?: string}) => string} sceneSummary
  */
 
@@ -134,6 +149,22 @@ const STRINGS = {
         satellitesOff: 'Satellites hidden.',
         satellitesUnavailable: 'Could not load satellites. Check your connection, then reload.',
         optionalRendererUnavailable: 'The optional renderer could not load. Using the standard one.',
+        replayLabel: 'Replay recent weather',
+        replayPlay: 'Play replay',
+        replayPause: 'Pause replay',
+        replayClose: 'Back to the live clock',
+        replaySpeed: 'Replay speed',
+        replayRate: (hours) => `${hours} h/s`,
+        replayCursor: 'Replay time',
+        replayNow: 'Now',
+        replayFrom: 'Replay from',
+        replayTo: 'Replay to',
+        replayStale: (time) => `Saved copy from ${time}. Update failed.`,
+        replayUnavailable: 'Could not load recent weather to replay. Check your connection and try again.',
+        replayDayMissing: 'No recorded weather for that day.',
+        replayPlayDisabledReducedMotion:
+            'Replay does not play while reduced motion is enabled. Drag the cursor instead.',
+        replayThisDay: 'Replay this day',
         sceneSummary: ({ description, temp, unit, precip, sunset }) => {
             let s = `${description}, ${temp}°${unit}`;
             if (precip) s += `, ${precip}`;
@@ -210,6 +241,21 @@ const STRINGS = {
         satellitesOff: 'Satélites ocultos.',
         satellitesUnavailable: 'No se pudieron cargar los satélites. Comprueba tu conexión y recarga la página.',
         optionalRendererUnavailable: 'No se pudo cargar el renderizador opcional. Se usa el estándar.',
+        replayLabel: 'Revivir el clima reciente',
+        replayPlay: 'Reproducir',
+        replayPause: 'Pausar',
+        replayClose: 'Volver al reloj en vivo',
+        replaySpeed: 'Velocidad de reproducción',
+        replayRate: (hours) => `${hours} h/s`,
+        replayCursor: 'Momento mostrado',
+        replayNow: 'Ahora',
+        replayFrom: 'Reproducir desde',
+        replayTo: 'Reproducir hasta',
+        replayStale: (time) => `Copia guardada del ${time}. Falló la actualización.`,
+        replayUnavailable: 'No se pudo cargar el clima reciente. Comprueba tu conexión e inténtalo de nuevo.',
+        replayDayMissing: 'No hay datos registrados de ese día.',
+        replayPlayDisabledReducedMotion: 'No se reproduce con el movimiento reducido activo. Arrastra el cursor.',
+        replayThisDay: 'Revivir este día',
         sceneSummary: ({ description, temp, unit, precip, sunset }) => {
             let s = `${description}, ${temp}°${unit}`;
             if (precip) s += `, ${precip}`;
