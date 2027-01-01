@@ -54,6 +54,10 @@ export class TimelineUI {
                         <span class="legend-dot accuracy"></span>
                         <span class="legend-label">Forecast Accuracy</span>
                     </div>
+                    <div class="legend-item" id="legend-uncertainty" style="display:none;">
+                        <span class="legend-color uncertainty"></span>
+                        <span class="legend-label">Likely Range</span>
+                    </div>
                 </div>
                 
                 <!-- Day detail panel (hidden by default) -->
@@ -128,6 +132,11 @@ export class TimelineUI {
         const dayProxyList = this.dayProxyList;
         if (!dayProxyList) return;
         dayProxyList.innerHTML = '';
+
+        // The key names the ribbons only when some day has one.
+        const rangeKey = /** @type {HTMLElement|null} */ (this.container.querySelector('#legend-uncertainty'));
+        if (rangeKey) rangeKey.style.display = dayColumns?.some((c) => c.data?.uncertainty) ? '' : 'none';
+
         (dayColumns || []).forEach((column, i) => {
             const data = column.getData ? column.getData() : column.data;
             const date = data?.date ? new Date(data.date) : null;
@@ -265,6 +274,10 @@ export class TimelineUI {
                 width: 16px;
                 height: 16px;
                 border-radius: 4px;
+            }
+            
+            .legend-color.uncertainty {
+                background: linear-gradient(rgba(255, 154, 77, 0.2), #ff9a4d, rgba(255, 154, 77, 0.2));
             }
             
             .legend-dot {

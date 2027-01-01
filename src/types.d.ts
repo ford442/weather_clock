@@ -322,6 +322,25 @@ interface TimelineHourlyPoint {
     cloudCoverLow?: number | null;
     cloudCoverMid?: number | null;
     cloudCoverHigh?: number | null;
+    /** Ensemble temperature range for this hour, as the ensemble model has it (not offset-corrected). */
+    tempRange?: EnsembleRange;
+}
+
+/** What an ensemble's members say about one value: median and 10-90 % bounds, °C. */
+interface EnsembleRange {
+    low: number;
+    median: number;
+    high: number;
+    /** How many members the range was drawn from. */
+    members: number;
+}
+
+/** A validated ensemble forecast, keyed by location-local `YYYY-MM-DDTHH:mm` and `YYYY-MM-DD`. */
+interface EnsembleRanges {
+    utcOffsetSeconds: number;
+    hourly: Record<string, EnsembleRange>;
+    /** Ranges of the members' own daily highs (`max`) and lows (`min`). */
+    daily: Record<string, { max: EnsembleRange; min: EnsembleRange }>;
 }
 
 /** One day of the 21-day timeline (10 past + today + 10 forecast). */
@@ -344,6 +363,11 @@ interface TimelineDayData {
     pressureAvg: number | null;
     /** Day-mean cloud layer split; null when the API had no layer coverage for the day. */
     cloudLayers?: CloudLayerFractions | null;
+    /**
+     * Plausible range of the day's high and low, always containing `tempMax` / `tempMin`.
+     * Forecast days only; absent when the ensemble is missing, stale or malformed.
+     */
+    uncertainty?: { max: EnsembleRange; min: EnsembleRange };
     /** Present only on historical days once accuracy data is available. */
     prediction?: { source: string; sampleSize: number };
     accuracy?: TimelineForecastAccuracy;
@@ -390,6 +414,8 @@ interface OpenMeteoTimelineDaily {
 
 /** Raw Open-Meteo archive / forecast / climate / previous-runs response used by TimelineData. */
 interface OpenMeteoTimelineResponse {
+    /** What the response's local times are offset by; the same for the whole response. */
+    utc_offset_seconds?: number;
     daily?: OpenMeteoTimelineDaily;
     hourly?: OpenMeteoTimelineHourly;
 }

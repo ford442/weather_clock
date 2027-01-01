@@ -5,6 +5,7 @@
  * - Historical data (past 10 days) from Open-Meteo Archive API
  * - Forecast data (next 10 days) from Open-Meteo Forecast API
  * - Climate normals (30-year 1991-2020, `net/climateNormals.js`) for anomalies
+ * - Ensemble ranges for forecast days (`net/ensembleForecast.js`)
  * - Caching with 1-hour TTL
  * - Accuracy metrics (MAE, RMSE, Skill Score)
  */
@@ -12,6 +13,7 @@
 import SunCalc from 'suncalc';
 import { fetchJSON, forecastUrl, archiveUrl, previousRunsUrl } from '../net/openMeteoClient.js';
 import { calendarDayIndex, createNormalsCache, loadClimateNormals } from '../net/climateNormals.js';
+import { applyEnsembleRanges, createEnsembleCache, loadEnsembleRanges } from '../net/ensembleForecast.js';
 import { AnomalyCalculator } from './AnomalyCalculator.js';
 import { TTLCache } from '../net/weatherCache.js';
 import { calculateAccuracyMetrics, ACCURACY_CACHE_TTL_MS } from '../accuracy.js';
@@ -58,6 +60,7 @@ export class TimelineData {
         this._calculator = null;
         /** Normals outlive the tab: months in localStorage, per location. */
         this._normalsStore = createNormalsCache();
+        this._ensembleStore = createEnsembleCache();
     }
 
     /**
@@ -80,8 +83,11 @@ export class TimelineData {
             // Process and merge data
             const allDays = this.mergeTimelineData(historical, forecast, climatology);
 
-            // Calculate accuracy metrics for historical days that have predictions
-            await this.enrichWithAccuracy(allDays, lat, lon);
+            // How the past was forecast, and how sure the future is.
+            await Promise.all([
+                this.enrichWithAccuracy(allDays, lat, lon),
+                this.enrichWithUncertainty(allDays, lat, lon, forecast.utc_offset_seconds)
+            ]);
 
             return allDays;
         } catch (error) {
@@ -501,6 +507,27 @@ export class TimelineData {
     }
 
     /**
+     * Give forecast days their ensemble range. Best-effort: a day without one
+     * keeps its plain forecast and is drawn with no band.
+     *
+     * @param {TimelineDayData[]} days - Array of day data (mutated in place)
+     * @param {number} lat - Latitude
+     * @param {number} lon - Longitude
+     * @param {number} [utcOffsetSeconds] - The forecast's own offset. Ranges stamped with another are
+     *   for other hours (a cached copy across a clock change), so they are not used.
+     */
+    async enrichWithUncertainty(days, lat, lon, utcOffsetSeconds) {
+        const dates = days.filter((d) => d.type === 'forecast').map((d) => d.date);
+        if (dates.length === 0) return;
+
+        const range = { start: dates[0], end: dates[dates.length - 1] };
+        const ranges = await loadEnsembleRanges(fetchJSON, lat, lon, range, this._ensembleStore);
+        if (!ranges) return;
+        if (utcOffsetSeconds !== undefined && ranges.utcOffsetSeconds !== utcOffsetSeconds) return;
+        applyEnsembleRanges(days, ranges);
+    }
+
+    /**
      * Calculate accuracy metrics between actual and predicted values.
      * Thin wrapper around the shared {@link calculateAccuracyMetrics} so both
      * the clock (WeatherService) and timeline modes score forecasts the same way.
@@ -706,6 +733,7 @@ export class TimelineData {
     clearCache() {
         this._cacheStore.clear();
         this._normalsStore.clear();
+        this._ensembleStore.clear();
     }
 }
 
