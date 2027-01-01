@@ -30,6 +30,7 @@ const OPEN_METEO_FORECAST = 'https://api.open-meteo.com/v1/forecast';
 const OPEN_METEO_ARCHIVE = 'https://archive-api.open-meteo.com/v1/archive';
 const OPEN_METEO_CLIMATE = 'https://climate-api.open-meteo.com/v1/climate';
 const OPEN_METEO_PREVIOUS_RUNS = 'https://previous-runs-api.open-meteo.com/v1/forecast';
+const OPEN_METEO_ENSEMBLE = 'https://ensemble-api.open-meteo.com/v1/ensemble';
 const OPEN_METEO_AIR_QUALITY = 'https://air-quality-api.open-meteo.com/v1/air-quality';
 const NOMINATIM_SEARCH = 'https://nominatim.openstreetmap.org/search';
 const NOMINATIM_REVERSE = 'https://nominatim.openstreetmap.org/reverse';
@@ -191,6 +192,18 @@ export function climateUrl(lat, lon, params) {
  */
 export function previousRunsUrl(lat, lon, params) {
     return buildLatLonUrl(OPEN_METEO_PREVIOUS_RUNS, lat, lon, params);
+}
+
+/**
+ * Open-Meteo Ensemble API (every member of an ensemble run).
+ *
+ * @param {number|string} lat
+ * @param {number|string} lon
+ * @param {Record<string, string|number|undefined|null>} [params]
+ * @returns {URL}
+ */
+export function ensembleUrl(lat, lon, params) {
+    return buildLatLonUrl(OPEN_METEO_ENSEMBLE, lat, lon, params);
 }
 
 /**

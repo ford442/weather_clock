@@ -13,6 +13,7 @@ import {
     PressureRing,
     TEMP_COLORS,
     TrendIndicator,
+    UncertaintyBand,
     dayColumnFragmentShader,
     dayColumnVertexShader,
     getConditionFromCode
@@ -77,6 +78,8 @@ export class DayColumn {
         this.cloudStrata = null;
         /** @type {NormalBand|null} */
         this.normalBand = null;
+        /** @type {UncertaintyBand|null} */
+        this.uncertaintyBand = null;
         this.lodLevel = 'high';
         this.time = 0;
 
@@ -92,6 +95,7 @@ export class DayColumn {
         this.createPressureRing();
         this.createCloudStrata();
         this.createNormalBand();
+        this.createUncertaintyBand();
         this.createLabel();
         if (this.data.type === 'historical' && this.data.accuracy) {
             this.createAccuracyRing();
@@ -383,6 +387,20 @@ ${LOG_DEPTH_FRAGMENT}
         this.normalBand = new NormalBand({ tempMin, tempMax, normal }, tempScale, this.mesh, radius, height);
     }
 
+    /** The ensemble's range around this day's high and low. No data, no band. */
+    createUncertaintyBand() {
+        const { uncertainty, tempMin, tempMax } = this.data;
+        const { tempScale, radius, height } = this.options;
+        if (!this.mesh || !uncertainty || !tempScale) return;
+        this.uncertaintyBand = new UncertaintyBand(
+            { tempMin, tempMax, uncertainty },
+            tempScale,
+            this.mesh,
+            radius,
+            height
+        );
+    }
+
     /**
      * Update detail level based on camera distance
      * @param {number} distance - Distance from camera to column
@@ -437,6 +455,7 @@ ${LOG_DEPTH_FRAGMENT}
         this.pressureRing?.setVisible(newLOD !== 'low');
         this.cloudStrata?.setVisible(newLOD !== 'low');
         this.normalBand?.setVisible(newLOD !== 'low');
+        this.uncertaintyBand?.setVisible(newLOD !== 'low');
         if (this.windMesh) this.windMesh.visible = newLOD !== 'low';
         if (this.labelSprite) this.labelSprite.visible = newLOD !== 'low';
     }
@@ -655,7 +674,8 @@ ${LOG_DEPTH_FRAGMENT}
             hourly: this.data.hourly,
             humidityAvg: this.data.humidityAvg ?? null,
             pressureAvg: this.data.pressureAvg ?? null,
-            cloudLayers: this.data.cloudLayers ?? null
+            cloudLayers: this.data.cloudLayers ?? null,
+            uncertainty: this.data.uncertainty
         };
     }
 
@@ -697,6 +717,12 @@ ${LOG_DEPTH_FRAGMENT}
         if (this.normalBand) {
             this.normalBand.dispose();
             this.normalBand = null;
+        }
+
+        // Dispose the ensemble range ribbons
+        if (this.uncertaintyBand) {
+            this.uncertaintyBand.dispose();
+            this.uncertaintyBand = null;
         }
 
         // Dispose aura

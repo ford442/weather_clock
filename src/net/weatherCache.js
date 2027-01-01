@@ -16,6 +16,8 @@
  *    localStorage: the 21-day timeline payload is large and rebuilt cheaply
  *    from the same in-tab session, so disk persistence isn't worth the quota
  *    pressure it would add on shared origins.
+ *  - Ensemble ranges (src/net/ensembleForecast.js): memory-only, 3h TTL, keyed by
+ *    location and date range. After a failed refresh a copy up to 12h old is used.
  */
 
 /**

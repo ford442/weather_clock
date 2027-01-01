@@ -1024,12 +1024,19 @@ export class CloudStrata {
 /**
  * The temperature → height scale every column shares, so ghost bands and range
  * rings can be compared from day to day.
- * @param {Array<{tempMin: number|null, tempMax: number|null, normal?: ClimatologyDayNormal|null}>} days
+ * @param {Array<{tempMin: number|null, tempMax: number|null, normal?: ClimatologyDayNormal|null, uncertainty?: TimelineDayData['uncertainty']}>} days
  * @returns {{min: number, max: number}|null} null when no day has a temperature
  */
 export function temperatureScale(days) {
     const values = days
-        .flatMap((d) => [d.tempMin, d.tempMax, d.normal?.min, d.normal?.max])
+        .flatMap((d) => [
+            d.tempMin,
+            d.tempMax,
+            d.normal?.min,
+            d.normal?.max,
+            d.uncertainty?.min.low,
+            d.uncertainty?.max.high
+        ])
         .filter((v) => typeof v === 'number' && Number.isFinite(v));
     if (values.length === 0) return null;
     const min = Math.min(.../** @type {number[]} */ (values));
@@ -1115,6 +1122,120 @@ export class NormalBand {
             mesh.geometry.dispose();
             mesh.material.dispose();
         }
+        this.group.clear();
+    }
+}
+
+export const UNCERTAINTY_CONFIG = Object.freeze({
+    /** Just outside the normal sleeve and its rings (1.12-1.165). */
+    radius: 1.19,
+    /** A sure forecast is still a thin line: only a missing one draws nothing. */
+    minHeight: 0.08,
+    /** Opacity at the forecast temperature, from a thin band to one `wideFraction` of the column tall. */
+    thinOpacity: 0.7,
+    wideOpacity: 0.5,
+    wideFraction: 0.4,
+    /** Opacity left at the ends of the range, relative to the forecast temperature. */
+    edgeFade: 0.2,
+    highColor: 0xff9a4d,
+    lowColor: 0x6fc3ff
+});
+
+/**
+ * Where a range sits on a column: crisp and bright when narrow, tall and faint
+ * when wide.
+ * @param {{low: number, high: number}} range
+ * @param {number} forecast the temperature the column shows, inside the range
+ * @param {{min: number, max: number}} scale
+ * @param {number} height column height
+ * @returns {{bottom: number, peak: number, top: number, opacity: number}|null} null for an unusable range
+ */
+export function uncertaintySpan(range, forecast, scale, height) {
+    if (!(range.low <= forecast && forecast <= range.high)) return null;
+    const { minHeight, thinOpacity, wideOpacity, wideFraction } = UNCERTAINTY_CONFIG;
+    const peak = temperatureToY(forecast, scale, height);
+    const bottom = Math.min(temperatureToY(range.low, scale, height), peak - minHeight / 2);
+    const top = Math.max(temperatureToY(range.high, scale, height), peak + minHeight / 2);
+    const wide = Math.min(1, (top - bottom) / (height * wideFraction));
+    return { bottom, peak, top, opacity: thinOpacity + (wideOpacity - thinOpacity) * wide };
+}
+
+/**
+ * The ensemble's spread as a soft ribbon around the day's high (warm) and one
+ * around its low (cool), brightest at the forecast temperature.
+ */
+export class UncertaintyBand {
+    /**
+     * @param {{tempMin: number|null, tempMax: number|null, uncertainty: NonNullable<TimelineDayData['uncertainty']>}} day
+     * @param {{min: number, max: number}} scale
+     * @param {THREE.Object3D} parentMesh
+     * @param {number} radius
+     * @param {number} height
+     */
+    constructor(day, scale, parentMesh, radius, height) {
+        this.group = new THREE.Group();
+        this.group.name = 'UncertaintyBand';
+        /** @type {THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>[]} */
+        this.ribbons = [];
+
+        /**
+         * @param {string} name
+         * @param {EnsembleRange} range
+         * @param {number|null} forecast
+         * @param {number} color
+         */
+        const ribbon = (name, range, forecast, color) => {
+            const span = forecast == null ? null : uncertaintySpan(range, forecast, scale, height);
+            if (!span) return;
+            const r = radius * UNCERTAINTY_CONFIG.radius;
+            // Three rows of vertices, top to bottom: range top, forecast, range bottom.
+            const geometry = new THREE.CylinderGeometry(r, r, 1, 32, 2, true);
+            const position = geometry.attributes.position;
+            const colors = new Float32Array(position.count * 4).fill(1);
+            for (let i = 0; i < position.count; i++) {
+                const row = Math.sign(Math.round(position.getY(i) * 2));
+                position.setY(i, row > 0 ? span.top : row < 0 ? span.bottom : span.peak);
+                colors[i * 4 + 3] = row === 0 ? 1 : UNCERTAINTY_CONFIG.edgeFade;
+            }
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 4));
+            geometry.computeBoundingSphere();
+            const mesh = new THREE.Mesh(
+                geometry,
+                new THREE.MeshBasicMaterial({
+                    color,
+                    vertexColors: true,
+                    transparent: true,
+                    opacity: span.opacity,
+                    depthWrite: false,
+                    side: THREE.DoubleSide
+                })
+            );
+            mesh.name = `UncertaintyBand.${name}`;
+            // After the columns: sorted by centre, a column would paint over its own ribbon.
+            mesh.renderOrder = 1;
+            // Picking is the column's job.
+            mesh.raycast = () => {};
+            this.group.add(mesh);
+            this.ribbons.push(mesh);
+        };
+        ribbon('high', day.uncertainty.max, day.tempMax, UNCERTAINTY_CONFIG.highColor);
+        ribbon('low', day.uncertainty.min, day.tempMin, UNCERTAINTY_CONFIG.lowColor);
+
+        parentMesh.add(this.group);
+    }
+
+    /** @param {boolean} visible */
+    setVisible(visible) {
+        this.group.visible = visible;
+    }
+
+    dispose() {
+        this.group.removeFromParent();
+        for (const mesh of this.ribbons) {
+            mesh.geometry.dispose();
+            mesh.material.dispose();
+        }
+        this.ribbons = [];
         this.group.clear();
     }
 }

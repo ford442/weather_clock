@@ -91,6 +91,9 @@ export async function mockExternalAPIs(page) {
     await page.route('https://previous-runs-api.open-meteo.com/**', (route) =>
         route.fulfill({ contentType: 'application/json', body: JSON.stringify(FIXTURES.emptyJson) })
     );
+    await page.route('https://ensemble-api.open-meteo.com/**', (route) =>
+        route.fulfill({ contentType: 'application/json', body: JSON.stringify(FIXTURES.emptyJson) })
+    );
     // NWS alerts: no active alerts by default (the banner stays hidden).
     await page.route('https://api.weather.gov/**', (route) =>
         route.fulfill({ contentType: 'application/geo+json', body: JSON.stringify({ features: [] }) })
