@@ -77,6 +77,11 @@ function manualChunks(id) {
         return 'clouds-webgl';
     }
 
+    // The historical replay loads on the first `R`.
+    if (normalizedId.includes('/src/replay/') || normalizedId.endsWith('/src/net/replayHistory.js')) {
+        return 'replay';
+    }
+
     // Time-lapse export (MediaRecorder sweep) loads on the first `L`.
     if (normalizedId.endsWith('/src/capture/timelapse.js')) {
         return 'timelapse';
@@ -156,7 +161,13 @@ export default defineConfig({
                 // time it is requested; see scripts/pwa-assets.mjs.
                 globIgnores: ['**/native/**', '**/*.wasm', `${OPTIONAL_DIR}/**`],
                 runtimeCaching: [
-                    // First match wins, so the two specific rules lead.
+                    // First match wins, so the specific rules lead.
+                    {
+                        // The replay dates its history by the request and keeps
+                        // its own copies; a cached reply would pass for new.
+                        urlPattern: /^https:\/\/(archive-)?api\.open-meteo\.com\/.*timeformat=unixtime/,
+                        handler: 'NetworkOnly'
+                    },
                     {
                         // The nowcast is worthless stale: network first, and only
                         // an hour-old copy to fall back on offline.

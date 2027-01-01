@@ -12,6 +12,8 @@ import {
 
 let previousIntensity = { sun: 0.8, moon: 0.0, ambient: 0.4 };
 const transitionSpeed = 0.01; // Slower transition (approx 5s)
+/** Share of the way to the target per frame during a replay, where an hour can pass in a few frames. */
+export const REPLAY_TRANSITION_SPEED = 0.15;
 
 const clamp = (/** @type {number} */ value, /** @type {number} */ min, /** @type {number} */ max) =>
     Math.max(min, Math.min(max, value));
@@ -174,8 +176,18 @@ export function deriveDailyAtmosphere(weatherSnap, astroData = null, options = {
  * @param {any} sky The sky mesh; may carry `userData.atmosphereController` / `userData.analyticMaterial`.
  * @param {WeatherSnapshot} weatherSnap
  * @param {any} astroData AstroSnapshot-like: sun/moon models, moon illumination and distance.
+ * @param {number} [transition] Share of the way to the target covered per frame.
  */
-export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientLight, sky, weatherSnap, astroData) {
+export function updateSingleWeatherLighting(
+    scene,
+    sunLight,
+    moonLight,
+    ambientLight,
+    sky,
+    weatherSnap,
+    astroData,
+    transition = transitionSpeed
+) {
     if (!weatherSnap) return;
 
     const sunY = sunLight ? sunLight.position.y : 0;
@@ -194,7 +206,7 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
     const pressureAnomaly = getPressureAnomaly(weatherSnap.pressure);
     const lowPressureHeaviness = Math.max(0, -pressureAnomaly);
     const atmosphere = weatherSnap.atmosphere || null;
-    const localTransitionSpeed = atmosphere ? 0.045 : transitionSpeed;
+    const localTransitionSpeed = atmosphere ? 0.045 : transition;
 
     // --- SUN LIGHTING ---
     // High UV (WHO "High" starts at 6) subtly intensifies sun glare and haze.
@@ -351,7 +363,7 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
         const aerial = atmosphereController?.getAerialPerspective() ?? null;
         if (aerial) targetFogDensity = Math.min(0.03, targetFogDensity + aerial.density);
 
-        fog.density += (targetFogDensity - fog.density) * 0.05;
+        fog.density += (targetFogDensity - fog.density) * Math.max(0.05, localTransitionSpeed);
 
         const fogColor = atmosphere?.skyFogColor
             ? new THREE.Color().copy(atmosphere.skyFogColor)
@@ -480,8 +492,18 @@ export function updateSingleWeatherLighting(scene, sunLight, moonLight, ambientL
  * @param {any} sky
  * @param {{past?: WeatherSnapshot|null, current?: WeatherSnapshot|null, forecast?: WeatherSnapshot|null}} weatherData
  * @param {any} astroData
+ * @param {number} [transition] Share of the way to the target covered per frame.
  */
-export function updateWeatherLighting(scene, sunLight, moonLight, ambientLight, sky, weatherData, astroData) {
+export function updateWeatherLighting(
+    scene,
+    sunLight,
+    moonLight,
+    ambientLight,
+    sky,
+    weatherData,
+    astroData,
+    transition = transitionSpeed
+) {
     if (!weatherData) return;
 
     const pastWeight = 0.2;
@@ -538,5 +560,5 @@ export function updateWeatherLighting(scene, sunLight, moonLight, ambientLight, 
 
     // Reuse the single implementation for actual application + sky/fog/transitions.
     // Note: the single fn recomputes dayFactor internally from sunY; we already have it but it's cheap.
-    updateSingleWeatherLighting(scene, sunLight, moonLight, ambientLight, sky, repSnap, astroData);
+    updateSingleWeatherLighting(scene, sunLight, moonLight, ambientLight, sky, repSnap, astroData, transition);
 }

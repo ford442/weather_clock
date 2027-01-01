@@ -34,7 +34,7 @@ export const UPPER_AIR_VARIABLES =
 const FORECAST_HOURLY_VARIABLES = `${FORECAST_VARIABLES},precipitation_probability,cape,${CLOUD_LAYER_VARIABLES},${UPPER_AIR_VARIABLES}`;
 // The archive has no UV / precipitation probability / visibility, and ERA5 on
 // Open-Meteo serves no pressure levels; it does carry the layer split.
-const ARCHIVE_HOURLY_VARIABLES = `temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,rain,showers,snowfall,pressure_msl,${CLOUD_LAYER_VARIABLES}`;
+export const ARCHIVE_HOURLY_VARIABLES = `temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,cloud_cover,wind_speed_10m,wind_direction_10m,rain,showers,snowfall,pressure_msl,${CLOUD_LAYER_VARIABLES}`;
 
 /**
  * Hourly column → snapshot field for the optional cloud-layer / upper-air

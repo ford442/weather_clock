@@ -498,6 +498,36 @@ interface AppState {
     reducedMotion: boolean;
     /** A shared moment holds simulationTime still until the user moves time again. */
     isTimeFrozen?: boolean;
+    /** The open historical replay; while set, simulationTime is its cursor and the scene reads its weather. */
+    replay?: import('./replay/ReplaySession.js').ReplaySession | null;
+}
+
+/** What `net/replayHistory.js` caches: merged hourly columns, `time` in epoch seconds. */
+interface ReplayPayload {
+    /** Epoch ms of the request; later hours are forecast. */
+    fetchedAt: number;
+    timezone: string;
+    utcOffsetSeconds: number;
+    hourly: Record<string, any[]>;
+}
+
+/** An unbroken run of hourly readings. */
+interface ReplaySegment {
+    startMs: number;
+    endMs: number;
+    points: WeatherSnapshot[];
+}
+
+/** A replay payload indexed by time. */
+interface ReplayHistory {
+    segments: ReplaySegment[];
+    /** First and last instant the cursor may stand on. */
+    startMs: number;
+    endMs: number;
+    /** Past | forecast. */
+    boundaryMs: number;
+    timezone: string;
+    utcOffsetSeconds: number;
 }
 
 /** The bag `app/bootstrap.js#createScene3d` builds; shared by the animation loop, renderer recovery and quality tiers. */

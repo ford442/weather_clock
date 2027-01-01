@@ -1,6 +1,13 @@
 import { animateModeCamera } from './camera-transition.js';
 
-const CLOCK_UI_SELECTORS = ['#panel-left', '#panel-right', '#panel-advanced', '#timeline-scrubber', '.center-stats'];
+const CLOCK_UI_SELECTORS = [
+    '#panel-left',
+    '#panel-right',
+    '#panel-advanced',
+    '#timeline-scrubber',
+    '#replay-bar',
+    '.center-stats'
+];
 
 export class ClockModeAdapter {
     /** @param {import('../ModeController.js').ModeController} owner */

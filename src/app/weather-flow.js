@@ -110,8 +110,11 @@ export function createWeatherFlow({ state, weatherService, groundEffects, shared
         if (!data.nowcast && held && isForActiveSpot(held)) data.nowcast = held;
         state.weatherData = data;
         groundEffects.setLatitude(weatherService.latitude);
-        updateWeatherDisplay(data, weatherService);
-        drawSparkline(state.simulationTime, data, weatherService);
+        // An open replay owns the panels, and redraws them from live data when it closes.
+        if (!state.replay) {
+            updateWeatherDisplay(data, weatherService);
+            drawSparkline(state.simulationTime, data, weatherService);
+        }
         savePreferences(weatherService);
 
         if (data.isCached) {

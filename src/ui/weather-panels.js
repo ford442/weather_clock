@@ -41,6 +41,7 @@ export function setReducedMotionPreference(reducedMotion) {
  * @property {{temp?: number, description?: string}|null} [historicalYearAgo]
  * @property {ClockForecastAccuracy|null} [accuracy]
  * @property {Array<{name: string, temp: number}>|null} [regional]
+ * @property {Date} [at] The instant described, when it is not the present.
  */
 
 // ── countTo: rAF-driven number animation (800 ms, ease-out cubic) ──────────
@@ -185,7 +186,7 @@ export function updateWeatherDisplay(data, weatherService) {
     }
 
     // ── Moon phase ──
-    const mp = calculateMoonPhase();
+    const mp = calculateMoonPhase(data.at);
     setText('moon-phase', mp.phaseName);
 
     // ── Sunrise / Sunset ──

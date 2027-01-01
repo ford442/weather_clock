@@ -37,6 +37,7 @@ import { createWeatherFlow } from './app/weather-flow.js';
 import { createSkyPreferences } from './app/sky-prefs.js';
 import { createQualityChanger } from './app/quality.js';
 import { createUICallbacks } from './app/ui-callbacks.js';
+import { createReplayLauncher } from './app/replay.js';
 import { setupKiosk } from './app/kiosk.js';
 import { wireDebugAPI } from './app/debug-wiring.js';
 import { buildShareUrl, decodeSkyState, sharedPlaceName } from './app/share-state.js';
@@ -131,8 +132,9 @@ async function bootstrap() {
         showToast(t('viewingSharedMoment'), 'info', 4000);
     }
 
+    const replay = createReplayLauncher({ state, weatherService, groundEffects, modeController });
     /** @type {import('./app/ui-callbacks.js').UICallbacks} */
-    const callbacks = createUICallbacks({ state, weatherService, weatherFlow, skyPrefs, changeQuality });
+    const callbacks = createUICallbacks({ state, weatherService, weatherFlow, skyPrefs, changeQuality, replay });
     setupEventListeners(callbacks, modeController);
     setupKeyboardShortcuts(callbacks);
 
@@ -162,6 +164,7 @@ async function bootstrap() {
     if (window.aetherDebug) {
         window.aetherDebug.getShareUrl = getShareUrl;
         window.aetherDebug.renderPhoto = capture.renderPhoto;
+        window.aetherDebug.getReplayState = replay.getState;
     }
     callbacks.onCapturePhoto = capture.capturePhoto;
     callbacks.onToggleTimelapse = capture.toggleTimelapse;
@@ -181,6 +184,7 @@ async function bootstrap() {
 
     await weatherFlow.fetchAndDisplayWeather();
     if (sharedMoment && sharedMoment.mode !== 'clock') await modeController.switchMode(sharedMoment.mode);
+    else if (sharedMoment) await replay.openSharedMoment(sharedMoment.time);
     weatherFlow.startRefreshTimer();
 }
 
